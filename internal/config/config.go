@@ -77,6 +77,23 @@ type DiffConfig struct {
 	DisplayLimit int `yaml:"display_limit" mapstructure:"display_limit"`
 }
 
+// DriveConfig configures an external auto-sync / rescue drive
+type DriveConfig struct {
+	Name       string `yaml:"name" mapstructure:"name"`
+	UUID       string `yaml:"uuid" mapstructure:"uuid"`
+	MountPath  string `yaml:"mount_path,omitempty" mapstructure:"mount_path"`
+	Subdir     string `yaml:"subdir,omitempty" mapstructure:"subdir"`
+	AutoSync   bool   `yaml:"auto_sync" mapstructure:"auto_sync"`
+	RescueKit  bool   `yaml:"rescue_kit" mapstructure:"rescue_kit"`
+	AutoVerify bool   `yaml:"auto_verify" mapstructure:"auto_verify"`
+	LastSync   string `yaml:"last_sync,omitempty" mapstructure:"last_sync"`
+}
+
+// DevConfigsConfig controls modern AI/dev tool config capture
+type DevConfigsConfig struct {
+	Enabled bool `yaml:"enabled" mapstructure:"enabled"`
+}
+
 // Config is the main configuration structure
 type Config struct {
 	// Existing fields
@@ -85,6 +102,7 @@ type Config struct {
 	AdditionalDotfiles []string           `yaml:"additional_dotfiles" mapstructure:"additional_dotfiles"`
 	BackupDir          string             `yaml:"backup_dir" mapstructure:"backup_dir"`
 	EncryptionKey      string             `yaml:"encryption_key" mapstructure:"encryption_key"`
+	ExtraRecipients    []string           `yaml:"extra_recipients,omitempty" mapstructure:"extra_recipients"`
 	Incremental        *IncrementalConfig `yaml:"incremental,omitempty" mapstructure:"incremental"`
 	Cloud              *CloudConfig       `yaml:"cloud,omitempty" mapstructure:"cloud"`
 
@@ -98,6 +116,8 @@ type Config struct {
 	Browsers      *BrowsersConfig      `yaml:"browsers,omitempty" mapstructure:"browsers"`
 	Restore       *RestoreConfig       `yaml:"restore,omitempty" mapstructure:"restore"`
 	Diff          *DiffConfig          `yaml:"diff,omitempty" mapstructure:"diff"`
+	DevConfigs    *DevConfigsConfig    `yaml:"dev_configs,omitempty" mapstructure:"dev_configs"`
+	Drives        []DriveConfig        `yaml:"drives,omitempty" mapstructure:"drives"`
 }
 
 func DefaultConfig() *Config {
@@ -196,6 +216,9 @@ func DefaultConfig() *Config {
 		},
 		Diff: &DiffConfig{
 			DisplayLimit: 10,
+		},
+		DevConfigs: &DevConfigsConfig{
+			Enabled: true,
 		},
 	}
 }
@@ -370,4 +393,26 @@ func (c *Config) GetDiffDisplayLimit() int {
 		return c.Diff.DisplayLimit
 	}
 	return 10
+}
+
+// GetExtraRecipients returns any additional age public keys configured.
+func (c *Config) GetExtraRecipients() []string {
+	return c.ExtraRecipients
+}
+
+// IsDevConfigsEnabled returns whether modern dev/AI config backup is enabled.
+func (c *Config) IsDevConfigsEnabled() bool {
+	if c.DevConfigs != nil {
+		return c.DevConfigs.Enabled
+	}
+	return true
+}
+
+// ConfigPath returns the path to ~/.stash.yaml
+func ConfigPath() (string, error) {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(homeDir, ".stash.yaml"), nil
 }

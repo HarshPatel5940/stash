@@ -1,0 +1,119 @@
+package phoenix
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/harshpatel5940/stash/internal/gittracker"
+	"github.com/harshpatel5940/stash/internal/metadata"
+	"github.com/harshpatel5940/stash/internal/packager"
+)
+
+func TestSplitBrewfileByPhase(t *testing.T) {
+	items := []packager.BrewfileItem{
+		{Type: "tap", Name: "homebrew/cask"},
+		{Type: "brew", Name: "ripgrep"},
+		{Type: "cask", Name: "ghostty"},
+		{Type: "mas", Name: "Xcode"},
+	}
+	cli, gui := SplitBrewfileByPhase(items)
+	if len(cli) != 2 || len(gui) != 2 {
+		t.Fatalf("expected 2 cli and 2 gui items, got %d and %d", len(cli), len(gui))
+	}
+}
+
+func TestRehydrateReposWithEnvAndWIP(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	tmp := t.TempDir()
+	bareOrigin := filepath.Join(tmp, "origin.git")
+	srcWork := filepath.Join(tmp, "work-src")
+	targetRepo := filepath.Join(tmp, "restored", "my-app")
+	extractDir := filepath.Join(tmp, "extracted")
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+
+	runGit("init", "--bare", bareOrigin)
+	runGit("clone", bareOrigin, srcWork)
+	runGit("-C", srcWork, "config", "user.email", "test@example.com")
+	runGit("-C", srcWork, "config", "user.name", "Test")
+	runGit("-C", srcWork, "config", "commit.gpgsign", "false")
+	_ = os.WriteFile(filepath.Join(srcWork, "app.txt"), []byte("v1\n"), 0644)
+	runGit("-C", srcWork, "add", "app.txt")
+	runGit("-C", srcWork, "commit", "-m", "init")
+	runGit("-C", srcWork, "push", "origin", "HEAD")
+
+	// Create dirty WIP in srcWork and vault it under targetRepo path
+	_ = os.WriteFile(filepath.Join(srcWork, "app.txt"), []byte("v1-wip\n"), 0644)
+	bundle, err := gittracker.VaultWIP(gittracker.GitRepo{Path: srcWork, Dirty: true}, filepath.Join(extractDir, "git-wip"))
+	if err != nil || bundle == nil {
+		t.Fatalf("VaultWIP failed: %v", err)
+	}
+	// Point manifest RepoPath to targetRepo so RehydrateRepos matches it
+	manifestPath := filepath.Join(extractDir, "git-wip", bundle.BundleID, "wip-manifest.json")
+	raw, _ := os.ReadFile(manifestPath)
+	updated := string(raw)
+	// Replace srcWork path with targetRepo path in JSON
+	_ = os.WriteFile(manifestPath, []byte(replaceAll(updated, srcWork, targetRepo)), 0644)
+
+	// Stage backed-up .env file
+	_ = os.MkdirAll(filepath.Join(extractDir, "env-files"), 0755)
+	_ = os.WriteFile(filepath.Join(extractDir, "env-files", "my-app-.env"), []byte("API_KEY=demo\n"), 0600)
+
+	files := []metadata.FileInfo{
+		{
+			OriginalPath: filepath.Join(targetRepo, ".env"),
+			BackupPath:   "env-files/my-app-.env",
+			Mode:         0600,
+		},
+	}
+
+	repos := []gittracker.GitRepo{
+		{
+			Path:      targetRepo,
+			RemoteURL: bareOrigin,
+		},
+	}
+
+	rep := RehydrateRepos(repos, files, extractDir, 2, false)
+	if len(rep.ClonedRepos) != 1 || rep.InjectedEnvs != 1 || rep.RestoredWIPs != 1 {
+		t.Fatalf("unexpected rehydrate report: %+v", rep)
+	}
+
+	envGot, err := os.ReadFile(filepath.Join(targetRepo, ".env"))
+	if err != nil || string(envGot) != "API_KEY=demo\n" {
+		t.Fatalf(".env not injected cleanly: err=%v content=%q", err, string(envGot))
+	}
+	appGot, _ := os.ReadFile(filepath.Join(targetRepo, "app.txt"))
+	if string(appGot) != "v1-wip\n" {
+		t.Fatalf("WIP diff not applied cleanly: %q", string(appGot))
+	}
+}
+
+func replaceAll(s, old, new string) string {
+	out := ""
+	for {
+		idx := -1
+		for i := 0; i+len(old) <= len(s); i++ {
+			if s[i:i+len(old)] == old {
+				idx = i
+				break
+			}
+		}
+		if idx == -1 {
+			return out + s
+		}
+		out += s[:idx] + new
+		s = s[idx+len(old):]
+	}
+}

@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stash — Mac Backup & Reset Control Center</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5"/>
+            <path d="M12 22V12"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">Stash</div>
+          <div class="brand-sub" id="sidebar-version">Mac Reset Center</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-tab="overview">
+          <span class="nav-dot"></span><span>Flight Deck</span>
+        </button>
+        <button class="nav-item" data-tab="backups">
+          <span class="nav-dot"></span><span>Backups &amp; Phoenix</span>
+          <span class="nav-badge" id="badge-backups">0</span>
+        </button>
+        <button class="nav-item" data-tab="bloat">
+          <span class="nav-dot"></span><span>Bloat &amp; Orphans</span>
+        </button>
+        <button class="nav-item" data-tab="git">
+          <span class="nav-dot"></span><span>Git Safety Net</span>
+          <span class="nav-badge warn" id="badge-git" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tab="drives">
+          <span class="nav-dot"></span><span>External Drives</span>
+          <span class="nav-badge ok" id="badge-drives" hidden>0</span>
+        </button>
+        <button class="nav-item" data-tab="key">
+          <span class="nav-dot"></span><span>Key &amp; QR Recovery</span>
+        </button>
+        <button class="nav-item" data-tab="finish">
+          <span class="nav-dot"></span><span>Post-Reset Finish</span>
+        </button>
+        <button class="nav-item" data-tab="logs">
+          <span class="nav-dot"></span><span>Debug Logs</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <label class="toggle-row">
+          <input type="checkbox" id="global-debug-toggle" checked />
+          <span>Save <code>--debug</code> logs</span>
+        </label>
+        <div class="host-pill" id="sidebar-host">Localhost Only</div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Flight Deck</h1>
+          <p class="subtitle" id="page-subtitle">Your Mac reset readiness &amp; quick actions at a glance.</p>
+        </div>
+        <div class="topbar-actions">
+          <span class="pill" id="cache-status-pill" title="Background cache keeps tab switches instant">Cached • Instant</span>
+          <button class="btn btn-ghost" id="btn-refresh">Refresh</button>
+          <button class="btn btn-secondary" id="btn-quick-verify">Verify Latest</button>
+          <button class="btn btn-primary" id="btn-quick-backup">Backup Now</button>
+        </div>
+      </header>
+
+      <div class="content-scroll">
+        <!-- TAB: OVERVIEW -->
+        <section class="tab-panel active" id="tab-overview">
+          <div class="hero-grid">
+            <div class="card readiness-card">
+              <div class="ring-wrap">
+                <svg class="ring-svg" viewBox="0 0 120 120">
+                  <circle class="ring-bg" cx="60" cy="60" r="52" />
+                  <circle class="ring-fg" id="readiness-ring" cx="60" cy="60" r="52" stroke-dasharray="326.7" stroke-dashoffset="326.7" />
+                </svg>
+                <div class="ring-label">
+                  <div class="ring-score" id="readiness-score">--</div>
+                  <div class="ring-caption">READINESS</div>
+                </div>
+              </div>
+              <div class="readiness-info">
+                <h2 id="readiness-headline">Scanning your Mac...</h2>
+                <p id="readiness-desc" class="muted">Checking backups, encryption escrow, git repos, and off-device sync.</p>
+                <div class="blocker-list" id="readiness-blockers"></div>
+              </div>
+            </div>
+
+            <div class="card disk-card">
+              <div class="card-header-row">
+                <h3>Macintosh HD Storage</h3>
+                <span class="pill" id="disk-pct-pill">--%</span>
+              </div>
+              <div class="disk-bar-track">
+                <div class="disk-bar-fill" id="disk-bar-fill" style="width:0%"></div>
+              </div>
+              <div class="disk-stats">
+                <div><span class="muted">Used</span><strong id="disk-used">--</strong></div>
+                <div><span class="muted">Free</span><strong id="disk-free">--</strong></div>
+                <div><span class="muted">Total</span><strong id="disk-total">--</strong></div>
+              </div>
+              <div class="mini-divider"></div>
+              <div class="quick-strip">
+                <button class="btn btn-sm btn-secondary" data-jump="bloat">Inspect Hidden Bloat</button>
+                <button class="btn btn-sm btn-ghost" id="btn-run-preflight">Run Full Preflight</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="card kpi-card" data-jump="backups">
+              <div class="kpi-label">Latest Backup</div>
+              <div class="kpi-value" id="kpi-backup">None</div>
+              <div class="kpi-sub" id="kpi-backup-sub">Click to create or verify</div>
+            </div>
+            <div class="card kpi-card" data-jump="git">
+              <div class="kpi-label">Git Safety Net</div>
+              <div class="kpi-value" id="kpi-git">--</div>
+              <div class="kpi-sub" id="kpi-git-sub">Scanning repos</div>
+            </div>
+            <div class="card kpi-card" data-jump="drives">
+              <div class="kpi-label">External Rescue Drives</div>
+              <div class="kpi-value" id="kpi-drives">--</div>
+              <div class="kpi-sub" id="kpi-drives-sub">Auto-sync on plug-in</div>
+            </div>
+            <div class="card kpi-card" data-jump="key">
+              <div class="kpi-label">Key &amp; Escrow</div>
+              <div class="kpi-value" id="kpi-key">--</div>
+              <div class="kpi-sub" id="kpi-key-sub">age encryption</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: BACKUPS & PHOENIX -->
+        <section class="tab-panel" id="tab-backups">
+          <div class="two-col">
+            <div class="card">
+              <h3>Create New Backup</h3>
+              <p class="muted">Captures dotfiles, SSH/GPG/AWS, .env/.pem, Homebrew/MAS/VS Code, AI/dev configs (Claude, Cursor, Zed, Ghostty, Karabiner, AeroSpace), and Spotlight app usage.</p>
+              <div class="form-group">
+                <label>Note / Message (optional)</label>
+                <input type="text" id="backup-msg" placeholder="e.g. Pre-macOS reset snapshot" />
+              </div>
+              <div class="checkbox-grid">
+                <label class="toggle-row"><input type="checkbox" id="opt-vault-wip" checked /><span>Vault Git WIP patches &amp; stashes (<code>--vault-wip</code>)</span></label>
+                <label class="toggle-row"><input type="checkbox" id="opt-incremental" /><span>Incremental backup (changed files only)</span></label>
+                <label class="toggle-row"><input type="checkbox" id="opt-skip-browsers" /><span>Skip browser data</span></label>
+                <label class="toggle-row"><input type="checkbox" id="opt-backup-dryrun" /><span>Dry-run preview</span></label>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btn-create-backup">Run Backup</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Phoenix 3-Phase Restore</h3>
+              <p class="muted">Phase 1 restores terminal &amp; identity in ~90s; Phase 2 installs CLI tools + clones repos with <code>.env</code> &amp; WIP patches; Phase 3 installs GUI casks while pruning stale/unused apps.</p>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Backup</label>
+                  <select id="phoenix-backup-select"></select>
+                </div>
+                <div class="form-group">
+                  <label>Phase</label>
+                  <select id="phoenix-phase">
+                    <option value="all">All Phases (1 → 2 → 3)</option>
+                    <option value="1">Phase 1 — Instant Identity</option>
+                    <option value="2">Phase 2 — CLI &amp; Repo Re-Hydration</option>
+                    <option value="3">Phase 3 — GUI Apps (Pruned)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Recovery Passphrase (only needed if ~/.stash.key is missing)</label>
+                <input type="password" id="phoenix-passphrase" placeholder="Optional — uses stash-key.age escrow" />
+              </div>
+              <div class="checkbox-grid">
+                <label class="toggle-row"><input type="checkbox" id="phoenix-prune" checked /><span>Spring-Cleaning mode (skip stale/unused apps &amp; &gt;1yr repos)</span></label>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-secondary" id="btn-phoenix-dryrun">Preview Phoenix (Dry-Run)</button>
+                <button class="btn btn-danger" id="btn-phoenix-run">Run Phoenix Restore</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <h3>Saved Backups</h3>
+              <span class="muted mono" id="backups-dir-label"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>#</th><th>Archive</th><th>Size</th><th>Created</th><th>Encrypted</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="backups-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- INTERACTIVE RESTORE STUDIO -->
+          <div class="card" id="interactive-restore-card">
+            <div class="card-header-row">
+              <div>
+                <h3>Interactive Selective Restore Studio</h3>
+                <p class="muted">Inspect any backup archive and cherry-pick individual dotfiles, secrets, <code>.env</code> files, Homebrew apps (with Spotlight usage badges), and Git repos.</p>
+              </div>
+              <div class="btn-row">
+                <select id="ir-backup-select" style="min-width:240px"></select>
+                <input type="password" id="ir-passphrase" placeholder="Passphrase (only if no ~/.stash.key)" style="width:210px" />
+                <button class="btn btn-secondary btn-sm" id="btn-ir-inspect">Inspect Backup</button>
+              </div>
+            </div>
+
+            <div id="ir-empty" class="ir-empty muted">
+              Click <strong>Inspect Backup</strong> (or <strong>Interactive Restore</strong> on any backup row above) to browse &amp; cherry-pick contents.
+            </div>
+
+            <div id="ir-studio" hidden>
+              <div class="ir-subtabs">
+                <button class="ir-subtab active" data-irtab="files">Files &amp; Configs <span class="pill" id="ir-count-files">0/0</span></button>
+                <button class="ir-subtab" data-irtab="brew">Homebrew &amp; Apps <span class="pill" id="ir-count-brew">0/0</span></button>
+                <button class="ir-subtab" data-irtab="repos">Git Repositories <span class="pill" id="ir-count-repos">0/0</span></button>
+                <button class="ir-subtab" data-irtab="system">System &amp; Extensions</button>
+              </div>
+
+              <!-- Subtab: Files -->
+              <div class="ir-pane active" id="ir-pane-files">
+                <div class="ir-toolbar">
+                  <input type="text" id="ir-file-search" placeholder="Search files (e.g. .zshrc, .ssh, .env, cursor)..." />
+                  <div class="chip-row" id="ir-file-cats"></div>
+                  <div class="btn-row">
+                    <button class="btn btn-xs btn-ghost" id="btn-ir-files-all">Select Visible</button>
+                    <button class="btn btn-xs btn-ghost" id="btn-ir-files-none">Unselect Visible</button>
+                  </div>
+                </div>
+                <div class="ir-list" id="ir-files-list"></div>
+              </div>
+
+              <!-- Subtab: Brew -->
+              <div class="ir-pane" id="ir-pane-brew">
+                <div class="ir-toolbar">
+                  <input type="text" id="ir-brew-search" placeholder="Search Homebrew formulae, casks, MAS apps..." />
+                  <div class="chip-row" id="ir-brew-filters">
+                    <button class="chip active" data-bf="all">All</button>
+                    <button class="chip" data-bf="brew">Formulae</button>
+                    <button class="chip" data-bf="cask">GUI Casks</button>
+                    <button class="chip" data-bf="stale">Stale / Unused</button>
+                  </div>
+                  <div class="btn-row">
+                    <button class="btn btn-xs btn-secondary" id="btn-ir-brew-spring">Spring Clean (Active Only)</button>
+                    <button class="btn btn-xs btn-ghost" id="btn-ir-brew-all">All</button>
+                    <button class="btn btn-xs btn-ghost" id="btn-ir-brew-none">None</button>
+                  </div>
+                </div>
+                <div class="ir-list" id="ir-brew-list"></div>
+              </div>
+
+              <!-- Subtab: Repos -->
+              <div class="ir-pane" id="ir-pane-repos">
+                <div class="ir-toolbar">
+                  <input type="text" id="ir-repo-search" placeholder="Filter Git repositories..." />
+                  <div class="btn-row">
+                    <button class="btn btn-xs btn-secondary" id="btn-ir-repos-active">Active (&lt;1yr)</button>
+                    <button class="btn btn-xs btn-ghost" id="btn-ir-repos-all">All</button>
+                    <button class="btn btn-xs btn-ghost" id="btn-ir-repos-none">None</button>
+                  </div>
+                </div>
+                <div class="ir-list" id="ir-repos-list"></div>
+              </div>
+
+              <!-- Subtab: System -->
+              <div class="ir-pane" id="ir-pane-system">
+                <div class="checkbox-grid" style="margin:14px 0">
+                  <label class="toggle-row"><input type="checkbox" id="ir-opt-defaults" checked /><span>Restore macOS Defaults, Dock layout, Wallpaper &amp; Firewall</span></label>
+                  <label class="toggle-row"><input type="checkbox" id="ir-opt-vscode" checked /><span id="ir-lbl-vscode">Install VS Code extensions</span></label>
+                  <label class="toggle-row"><input type="checkbox" id="ir-opt-mas" /><span id="ir-lbl-mas">Install Mac App Store apps</span></label>
+                  <label class="toggle-row"><input type="checkbox" id="ir-opt-npm" /><span id="ir-lbl-npm">Install NPM global packages</span></label>
+                </div>
+              </div>
+
+              <div class="mini-divider"></div>
+              <div class="card-header-row" style="margin-bottom:0">
+                <span class="muted" id="ir-summary-line">Ready to restore your custom selection.</span>
+                <div class="btn-row">
+                  <button class="btn btn-secondary" id="btn-ir-dryrun">Preview Selection (Dry-Run)</button>
+                  <button class="btn btn-primary" id="btn-ir-execute">Restore Selected Items</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: BLOAT & ORPHANS -->
+        <section class="tab-panel" id="tab-bloat">
+          <div id="apfs-alert" class="alert-banner warn" hidden></div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Storage &amp; Bloat Forensics (The Mole Bridge)</h3>
+                <p class="muted">Hidden macOS System Data black holes &amp; regenerable developer caches.</p>
+              </div>
+              <span class="pill warn" id="bloat-total-pill">--</span>
+            </div>
+            <div id="bloat-bars" class="bloat-bars"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Orphan &amp; Unsynced File Radar</h3>
+                <p class="muted">Personal files in Desktop, Downloads, and Documents outside Git repos and cloud sync folders.</p>
+              </div>
+              <span class="pill info" id="orphan-total-pill">--</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Vault</th><th>Category</th><th>Files</th><th>Size</th><th>Example</th></tr></thead>
+                <tbody id="orphans-tbody"></tbody>
+              </table>
+            </div>
+            <div class="vault-bar">
+              <input type="text" id="orphan-dest" placeholder="Destination folder (e.g. /Volumes/SamsungT7/orphans)" />
+              <button class="btn btn-primary" id="btn-vault-orphans">Vault Selected Orphans</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: GIT -->
+        <section class="tab-panel" id="tab-git">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Git Safety Net</h3>
+                <p class="muted">Detects uncommitted changes, unpushed commits, hidden <code>git stash</code> entries, local-only repos, and unpushed branches.</p>
+              </div>
+              <div class="btn-row">
+                <label class="toggle-row"><input type="checkbox" id="git-only-attention" checked /><span>Needs attention only</span></label>
+                <button class="btn btn-primary btn-sm" id="btn-git-vault-backup">Backup + Vault WIP</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Repository</th><th>Branch</th><th>Status</th><th>Remote</th></tr></thead>
+                <tbody id="git-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: DRIVES -->
+        <section class="tab-panel" id="tab-drives">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Registered Auto-Sync &amp; Rescue Drives</h3>
+                <p class="muted">Plug in a registered SSD and macOS automatically syncs backups + refreshes <code>RESTORE_MY_MAC.command</code>.</p>
+              </div>
+              <div class="btn-row">
+                <span class="pill" id="daemon-status-pill">Daemon: --</span>
+                <button class="btn btn-primary btn-sm" id="btn-sync-all-drives">Sync Mounted Drives</button>
+              </div>
+            </div>
+            <div id="drives-grid" class="drives-grid"></div>
+          </div>
+
+          <div class="card">
+            <h3>Attach / Register External Drive</h3>
+            <p class="muted">Detected external volumes in <code>/Volumes</code> (or enter a custom path below to test).</p>
+            <div id="available-volumes" class="volume-chips"></div>
+            <div class="vault-bar">
+              <input type="text" id="drive-custom-path" placeholder="/Volumes/MySSD" />
+              <button class="btn btn-secondary" id="btn-register-drive">Register Drive</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: KEY & QR -->
+        <section class="tab-panel" id="tab-key">
+          <div class="two-col">
+            <div class="card">
+              <h3>Encryption Key &amp; Passphrase Escrow</h3>
+              <div class="kv-list" id="key-info-list"></div>
+              <div class="mini-divider"></div>
+              <h4>Create / Update Passphrase Escrow</h4>
+              <p class="muted">Wraps <code>~/.stash.key</code> with your passphrase into <code>stash-key.age</code> so you can always recover on a wiped Mac without losing access.</p>
+              <div class="form-group">
+                <input type="password" id="escrow-pass1" placeholder="Recovery passphrase (min 6 chars)" />
+              </div>
+              <div class="form-group">
+                <input type="password" id="escrow-pass2" placeholder="Confirm recovery passphrase" />
+              </div>
+              <button class="btn btn-primary" id="btn-save-escrow">Save Passphrase Escrow</button>
+            </div>
+
+            <div class="card qr-card">
+              <div class="card-header-row">
+                <h3 id="qr-title">Public Key QR</h3>
+                <div class="btn-row">
+                  <button class="btn btn-sm btn-ghost" id="btn-toggle-secret-qr">Reveal Secret QR</button>
+                  <button class="btn btn-sm btn-secondary" id="btn-print-qr">Print Card</button>
+                </div>
+              </div>
+              <div id="qr-warning" class="alert-banner danger" hidden>
+                KEEP PRIVATE — Anyone who scans this secret QR code can decrypt your Stash backups.
+              </div>
+              <div class="qr-box" id="qr-svg-container">Loading QR...</div>
+              <code class="qr-text" id="qr-payload-text"></code>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: FINISH -->
+        <section class="tab-panel" id="tab-finish">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>macOS Post-Reset Privacy Concierge</h3>
+                <p class="muted">Jump straight to each macOS System Settings privacy pane for apps detected on this Mac.</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btn-refresh-finish">Re-check Status</button>
+            </div>
+            <div id="finish-list" class="finish-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB: LOGS -->
+        <section class="tab-panel" id="tab-logs">
+          <div class="two-col logs-layout">
+            <div class="card">
+              <div class="card-header-row">
+                <h3>Saved Debug Logs</h3>
+                <button class="btn btn-ghost btn-sm" id="btn-clean-logs">Clean All</button>
+              </div>
+              <p class="muted">Secrets &amp; keys are automatically redacted — safe to attach to GitHub issues.</p>
+              <div id="logs-list" class="logs-list"></div>
+            </div>
+            <div class="card">
+              <div class="card-header-row">
+                <h3 id="log-viewer-title">Select a log file</h3>
+                <button class="btn btn-secondary btn-sm" id="btn-copy-log" disabled>Copy for Issue</button>
+              </div>
+              <pre class="log-viewer" id="log-viewer-pre">Click any debug log on the left to inspect its contents.</pre>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- LIVE STREAMING TERMINAL DRAWER -->
+      <div class="drawer" id="terminal-drawer">
+        <div class="drawer-header" id="drawer-toggle">
+          <div class="drawer-title-wrap">
+            <span class="status-dot idle" id="job-status-dot"></span>
+            <strong id="job-title">Live Output</strong>
+            <span class="muted" id="job-subtitle">Ready — click any action to stream real-time output</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-ghost btn-xs" id="btn-clear-term" type="button">Clear</button>
+            <button class="btn btn-ghost btn-xs" id="btn-collapse-term" type="button">Expand</button>
+          </div>
+        </div>
+        <pre class="drawer-body" id="terminal-output"></pre>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

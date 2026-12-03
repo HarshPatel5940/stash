@@ -72,6 +72,8 @@ func runRemind(cmd *cobra.Command, args []string) error {
 	uncommittedCount := 0
 	unpushedCount := 0
 	noUpstreamCount := 0
+	stashCount := 0
+	localOnlyCount := 0
 
 	for _, repo := range needsAttention {
 		shortPath := truncateRemindPath(shortenRemindPath(repo.Path, homeDir), 80)
@@ -85,6 +87,14 @@ func runRemind(cmd *cobra.Command, args []string) error {
 			issues = append(issues, fmt.Sprintf("%d unpushed", repo.UnpushedCount))
 			unpushedCount++
 		}
+		if repo.StashCount > 0 {
+			issues = append(issues, fmt.Sprintf("%d stash(es)", repo.StashCount))
+			stashCount++
+		}
+		if repo.LocalOnly {
+			issues = append(issues, "local-only (no remote)")
+			localOnlyCount++
+		}
 		if !repo.HasUpstream && len(repo.Remotes) > 0 {
 			issues = append(issues, "no upstream")
 			noUpstreamCount++
@@ -95,7 +105,8 @@ func runRemind(cmd *cobra.Command, args []string) error {
 
 		fmt.Printf("  %s %s (%s)\n", ui.IconWarning, shortPath, strings.Join(issues, ", "))
 	}
-	fmt.Printf("\n  Uncommitted: %d  Unpushed: %d  No upstream: %d\n", uncommittedCount, unpushedCount, noUpstreamCount)
+	fmt.Printf("\n  Uncommitted: %d  Unpushed: %d  Stashes: %d  Local-only: %d  No upstream: %d\n",
+		uncommittedCount, unpushedCount, stashCount, localOnlyCount, noUpstreamCount)
 
 	// Verbose: show all repos
 	if remindVerbose {

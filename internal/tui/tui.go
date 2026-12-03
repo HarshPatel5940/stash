@@ -312,14 +312,14 @@ func BrewPackagePickerForm(items []BrewPackageItem) ([]BrewPackageItem, error) {
 	for i, item := range items {
 		key := fmt.Sprintf("%d", i)
 		itemMap[key] = item
-		options = append(options, huh.NewOption(item.Label, key).Selected(true))
+		options = append(options, huh.NewOption(item.Label, key).Selected(!item.DefaultUnselected))
 	}
 
 	form := ApplyTheme(huh.NewForm(
 		huh.NewGroup(
 			huh.NewMultiSelect[string]().
 				Title("Select packages to install").
-				Description("Space to toggle, Enter to confirm, / to filter").
+				Description("Space to toggle, Enter to confirm, / to filter (stale/unused apps unchecked by default)").
 				Options(options...).
 				Height(20).
 				Value(&selected),
@@ -343,8 +343,42 @@ func BrewPackagePickerForm(items []BrewPackageItem) ([]BrewPackageItem, error) {
 
 // BrewPackageItem represents a brew package for selection
 type BrewPackageItem struct {
-	Type    string // "tap", "brew", "cask", "mas"
-	Name    string
-	Label   string // display label
-	RawLine string
+	Type              string // "tap", "brew", "cask", "mas"
+	Name              string
+	Label             string // display label
+	RawLine           string
+	DefaultUnselected bool // true when Spotlight usage marks app stale/unused
+}
+
+// GitRepoOption represents a git repo for Phoenix restore selection.
+type GitRepoOption struct {
+	Label             string
+	Path              string
+	DefaultUnselected bool
+}
+
+// GitRepoPickerForm lets the user choose which Git repositories to re-clone & re-hydrate.
+func GitRepoPickerForm(items []GitRepoOption) ([]string, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	var selected []string
+	var options []huh.Option[string]
+	for _, it := range items {
+		options = append(options, huh.NewOption(it.Label, it.Path).Selected(!it.DefaultUnselected))
+	}
+	form := ApplyTheme(huh.NewForm(
+		huh.NewGroup(
+			huh.NewMultiSelect[string]().
+				Title("Select Git repositories to clone & re-hydrate (.env + WIP)").
+				Description("Space to toggle, Enter to confirm (repos untouched >1yr unchecked by default)").
+				Options(options...).
+				Height(18).
+				Value(&selected),
+		),
+	))
+	if err := form.Run(); err != nil {
+		return nil, err
+	}
+	return selected, nil
 }

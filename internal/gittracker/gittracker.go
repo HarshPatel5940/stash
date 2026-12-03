@@ -7,20 +7,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/harshpatel5940/stash/internal/security"
 )
 
 type GitRepo struct {
-	Path          string   `json:"path"`
-	RemoteURL     string   `json:"remote_url"`
-	Branch        string   `json:"branch"`
-	Dirty         bool     `json:"dirty"`
-	Remotes       []string `json:"remotes"`
-	Ahead         int      `json:"ahead"`          // Commits ahead of remote
-	Behind        int      `json:"behind"`         // Commits behind remote
-	HasUpstream   bool     `json:"has_upstream"`   // Has tracking branch configured
-	UnpushedCount int      `json:"unpushed_count"` // Number of unpushed commits (alias for Ahead)
+	Path             string    `json:"path"`
+	RemoteURL        string    `json:"remote_url"`
+	Branch           string    `json:"branch"`
+	Dirty            bool      `json:"dirty"`
+	Remotes          []string  `json:"remotes"`
+	Ahead            int       `json:"ahead"`                       // Commits ahead of remote
+	Behind           int       `json:"behind"`                      // Commits behind remote
+	HasUpstream      bool      `json:"has_upstream"`                // Has tracking branch configured
+	UnpushedCount    int       `json:"unpushed_count"`              // Number of unpushed commits (alias for Ahead)
+	StashCount       int       `json:"stash_count,omitempty"`       // Number of stashed entries
+	LocalOnly        bool      `json:"local_only,omitempty"`        // Repo has zero remotes configured
+	UnpushedBranches []string  `json:"unpushed_branches,omitempty"` // Local branches with no remote tracking branch
+	LastCommitTime   time.Time `json:"last_commit_time,omitempty"`  // Timestamp of HEAD commit
 }
 
 type GitTracker struct {
@@ -180,6 +185,34 @@ func (gt *GitTracker) extractRepoInfo(repoPath string) (GitRepo, error) {
 	// Check for upstream tracking and ahead/behind status
 	repo.Ahead, repo.Behind, repo.HasUpstream = gt.getAheadBehind(repoPath)
 	repo.UnpushedCount = repo.Ahead // Alias for convenience
+	repo.LocalOnly = len(repo.Remotes) == 0
+
+	// Check git stash list
+	if out, err := exec.Command("git", "-C", repoPath, "stash", "list").Output(); err == nil {
+		trimmed := strings.TrimSpace(string(out))
+		if trimmed != "" {
+			repo.StashCount = len(strings.Split(trimmed, "\n"))
+		}
+	}
+
+	// Check local branches without upstream (when remotes exist)
+	if !repo.LocalOnly {
+		if out, err := exec.Command("git", "-C", repoPath, "for-each-ref", "--format=%(refname:short)|%(upstream:short)", "refs/heads").Output(); err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+				parts := strings.SplitN(line, "|", 2)
+				if len(parts) == 2 && parts[0] != "" && strings.TrimSpace(parts[1]) == "" {
+					repo.UnpushedBranches = append(repo.UnpushedBranches, parts[0])
+				}
+			}
+		}
+	}
+
+	// Record last commit time for smart restore pruning
+	if out, err := exec.Command("git", "-C", repoPath, "log", "-1", "--format=%cI").Output(); err == nil {
+		if ts, err := time.Parse(time.RFC3339, strings.TrimSpace(string(out))); err == nil {
+			repo.LastCommitTime = ts
+		}
+	}
 
 	return repo, nil
 }
@@ -316,9 +349,9 @@ func (gt *GitTracker) GetReposNeedingAttention() []GitRepo {
 	return needsAttention
 }
 
-// NeedsAttention returns true if the repo has uncommitted or unpushed changes
+// NeedsAttention returns true if the repo has uncommitted, stashed, local-only, or unpushed changes
 func (r *GitRepo) NeedsAttention() bool {
-	if r.Dirty || r.UnpushedCount > 0 {
+	if r.Dirty || r.UnpushedCount > 0 || r.StashCount > 0 || r.LocalOnly || len(r.UnpushedBranches) > 0 {
 		return true
 	}
 	// A configured remote without upstream tracking often means local work
@@ -334,6 +367,15 @@ func (r *GitRepo) GetStatusSummary() string {
 	}
 	if r.UnpushedCount > 0 {
 		parts = append(parts, fmt.Sprintf("%d unpushed", r.UnpushedCount))
+	}
+	if r.StashCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d stash(es)", r.StashCount))
+	}
+	if r.LocalOnly {
+		parts = append(parts, "local-only (no remote)")
+	}
+	if len(r.UnpushedBranches) > 0 {
+		parts = append(parts, fmt.Sprintf("%d local branch(es)", len(r.UnpushedBranches)))
 	}
 	if !r.HasUpstream && len(r.Remotes) > 0 {
 		parts = append(parts, "no upstream")

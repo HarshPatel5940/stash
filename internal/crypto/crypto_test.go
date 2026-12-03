@@ -238,3 +238,104 @@ func TestDecryptNonexistentFile(t *testing.T) {
 		t.Error("Expected error when decrypting nonexistent file")
 	}
 }
+
+func TestEscrowRecoverAndPassphraseDecrypt(t *testing.T) {
+	tempDir := t.TempDir()
+	keyPath := filepath.Join(tempDir, "primary.key")
+	escrowPath := filepath.Join(tempDir, DefaultEscrowFilename)
+	recoveredKeyPath := filepath.Join(tempDir, "recovered.key")
+	plainPath := filepath.Join(tempDir, "plain.txt")
+	cipherPath := filepath.Join(tempDir, "backup.tar.gz.age")
+	outPath := filepath.Join(tempDir, "out.txt")
+
+	enc := NewEncryptor(keyPath)
+	if err := enc.GenerateKey(); err != nil {
+		t.Fatalf("GenerateKey failed: %v", err)
+	}
+
+	pub, err := enc.PublicKey()
+	if err != nil || pub == "" {
+		t.Fatalf("PublicKey failed: %v", err)
+	}
+	sec, err := enc.RawSecretKey()
+	if err != nil || sec == "" {
+		t.Fatalf("RawSecretKey failed: %v", err)
+	}
+
+	if err := enc.EscrowKey("correct-horse-battery-staple", escrowPath); err != nil {
+		t.Fatalf("EscrowKey failed: %v", err)
+	}
+
+	// Encrypt backup with primary key
+	payload := []byte("my mac soul backup payload")
+	if err := os.WriteFile(plainPath, payload, 0644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if err := enc.Encrypt(plainPath, cipherPath); err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+
+	// Simulate fresh Mac: primary key gone, only escrow + passphrase exist
+	missingKeyEnc := NewEncryptor(filepath.Join(tempDir, "missing.key"))
+	if err := missingKeyEnc.DecryptWithPassphrase(cipherPath, outPath, "correct-horse-battery-staple", escrowPath); err != nil {
+		t.Fatalf("DecryptWithPassphrase via escrow failed: %v", err)
+	}
+	got, _ := os.ReadFile(outPath)
+	if string(got) != string(payload) {
+		t.Fatalf("decrypted mismatch: got %q, want %q", string(got), string(payload))
+	}
+
+	// Wrong passphrase should fail
+	if err := missingKeyEnc.DecryptWithPassphrase(cipherPath, outPath, "wrong-pass", escrowPath); err == nil {
+		t.Fatal("expected error with wrong passphrase")
+	}
+
+	// Recover keyfile to disk
+	if err := RecoverKey(escrowPath, "correct-horse-battery-staple", recoveredKeyPath); err != nil {
+		t.Fatalf("RecoverKey failed: %v", err)
+	}
+	recEnc := NewEncryptor(recoveredKeyPath)
+	out2 := filepath.Join(tempDir, "out2.txt")
+	if err := recEnc.Decrypt(cipherPath, out2); err != nil {
+		t.Fatalf("decrypt with recovered key failed: %v", err)
+	}
+}
+
+func TestMultiRecipientEncrypt(t *testing.T) {
+	tempDir := t.TempDir()
+	key1 := filepath.Join(tempDir, "key1.key")
+	key2 := filepath.Join(tempDir, "key2.key")
+	plain := filepath.Join(tempDir, "plain.txt")
+	cipher := filepath.Join(tempDir, "multi.age")
+	out := filepath.Join(tempDir, "out.txt")
+
+	e1 := NewEncryptor(key1)
+	e2 := NewEncryptor(key2)
+	if err := e1.GenerateKey(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e2.GenerateKey(); err != nil {
+		t.Fatal(err)
+	}
+	pub2, err := e2.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(plain, []byte("dual recipient secret"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	multi := NewEncryptorWithRecipients(key1, []string{pub2})
+	if err := multi.Encrypt(plain, cipher); err != nil {
+		t.Fatalf("multi-recipient encrypt failed: %v", err)
+	}
+
+	// Both key1 and key2 must be able to decrypt!
+	if err := e2.Decrypt(cipher, out); err != nil {
+		t.Fatalf("second recipient failed to decrypt: %v", err)
+	}
+	got, _ := os.ReadFile(out)
+	if string(got) != "dual recipient secret" {
+		t.Fatalf("got %q", string(got))
+	}
+}

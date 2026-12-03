@@ -11,25 +11,33 @@ import (
 	"github.com/harshpatel5940/stash/internal/archiver"
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
+	"github.com/harshpatel5940/stash/internal/debuglog"
 	"github.com/harshpatel5940/stash/internal/defaults"
 	"github.com/harshpatel5940/stash/internal/dockprefs"
 	"github.com/harshpatel5940/stash/internal/firewall"
 	"github.com/harshpatel5940/stash/internal/incremental"
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/packager"
+	"github.com/harshpatel5940/stash/internal/phoenix"
 	"github.com/harshpatel5940/stash/internal/tui"
 	"github.com/harshpatel5940/stash/internal/ui"
+	"github.com/harshpatel5940/stash/internal/usage"
 	"github.com/harshpatel5940/stash/internal/wallpaper"
 	"github.com/spf13/cobra"
 )
 
 var (
-	restoreDecryptKey string
-	restoreDryRun     bool
-	restoreEditor     bool
-	restoreNoDecrypt  bool
-	restoreNoTUI      bool
-	restoreVerbose    bool
+	restoreDecryptKey  string
+	restorePassphrase  string
+	restoreDryRun      bool
+	restoreEditor      bool
+	restoreNoDecrypt   bool
+	restoreNoTUI       bool
+	restoreVerbose     bool
+	restorePhoenix     bool
+	restorePhase       string
+	restorePruneUnused bool
+	restorePlanFile    string
 )
 
 type RestoreOptions struct {
@@ -70,11 +78,16 @@ Use --no-tui for simple Y/n prompts instead of interactive multi-select.`,
 func init() {
 	rootCmd.AddCommand(restoreCmd)
 	restoreCmd.Flags().StringVarP(&restoreDecryptKey, "decrypt-key", "k", "", "Path to decryption key (default: ~/.stash.key)")
+	restoreCmd.Flags().StringVar(&restorePassphrase, "passphrase", "", "Recovery passphrase (uses stash-key.age escrow if ~/.stash.key is missing)")
 	restoreCmd.Flags().BoolVar(&restoreDryRun, "dry-run", false, "Preview what would be restored")
 	restoreCmd.Flags().BoolVar(&restoreEditor, "editor", false, "Pick files in editor (git-rebase style)")
 	restoreCmd.Flags().BoolVar(&restoreNoDecrypt, "no-decrypt", false, "Skip decryption")
 	restoreCmd.Flags().BoolVar(&restoreNoTUI, "no-tui", false, "Use Y/n prompts instead of TUI")
 	restoreCmd.Flags().BoolVarP(&restoreVerbose, "verbose", "v", false, "Show detailed output")
+	restoreCmd.Flags().BoolVar(&restorePhoenix, "phoenix", false, "Run 3-phase Phoenix fresh-Mac restore (90s terminal -> dev stack + repos -> GUI apps)")
+	restoreCmd.Flags().StringVar(&restorePhase, "phase", "all", "Phoenix phase to run: 1, 2, 3, or all")
+	restoreCmd.Flags().BoolVar(&restorePruneUnused, "prune-unused", false, "Automatically skip stale/unused apps (>180d) and inactive repos (>1yr)")
+	restoreCmd.Flags().StringVar(&restorePlanFile, "plan-file", "", "Path to JSON interactive restore plan")
 }
 
 func runRestore(cmd *cobra.Command, args []string) error {
@@ -114,6 +127,8 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	defer os.RemoveAll(tempDir)
 
 	var archivePath string
+	escrowPath := crypto.FindEscrowNearby(backupFile, cfg.BackupDir)
+	activePassphrase := restorePassphrase
 
 	if restoreNoDecrypt {
 		archivePath = backupFile
@@ -121,13 +136,27 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	} else if strings.HasSuffix(backupFile, ".age") {
 		ui.PrintVerbose("Decrypting...")
 		encryptor := crypto.NewEncryptor(keyPath)
-		if !encryptor.KeyExists() {
-			return fmt.Errorf("decryption key not found: %s\nRestore the original key from your password manager, or pass it explicitly with: stash restore %s -k /path/to/key", keyPath, backupRef)
-		}
-
 		archivePath = filepath.Join(tempDir, "backup.tar.gz")
-		if err := encryptor.Decrypt(backupFile, archivePath); err != nil {
-			return wrapDecryptError(err, backupRef, keyPath)
+
+		if encryptor.KeyExists() {
+			if err := encryptor.Decrypt(backupFile, archivePath); err != nil {
+				return wrapDecryptError(err, backupRef, keyPath)
+			}
+		} else if activePassphrase != "" || escrowPath != "" {
+			if activePassphrase == "" {
+				ui.PrintInfo("No key at %s — found passphrase escrow %s", keyPath, filepath.Base(escrowPath))
+				var err error
+				activePassphrase, err = promptPassphrase("Enter recovery passphrase: ")
+				if err != nil {
+					return err
+				}
+			}
+			debuglog.Infof("restore", "decrypting via passphrase escrow=%s", escrowPath)
+			if err := encryptor.DecryptWithPassphrase(backupFile, archivePath, activePassphrase, escrowPath); err != nil {
+				return fmt.Errorf("passphrase decryption failed: %w", err)
+			}
+		} else {
+			return fmt.Errorf("decryption key not found: %s\nRestore the original key from your password manager, pass it with -k, or use --passphrase with stash-key.age", keyPath)
 		}
 	} else {
 		archivePath = backupFile
@@ -173,8 +202,16 @@ func runRestore(cmd *cobra.Command, args []string) error {
 			if strings.HasSuffix(backupPath, ".age") {
 				encryptor := crypto.NewEncryptor(keyPath)
 				chainArchivePath = filepath.Join(tempDir, fmt.Sprintf("backup-%d.tar.gz", i))
-				if err := encryptor.Decrypt(backupPath, chainArchivePath); err != nil {
-					return wrapDecryptError(err, filepath.Base(backupPath), keyPath)
+				if encryptor.KeyExists() {
+					if err := encryptor.Decrypt(backupPath, chainArchivePath); err != nil {
+						return wrapDecryptError(err, filepath.Base(backupPath), keyPath)
+					}
+				} else if activePassphrase != "" {
+					if err := encryptor.DecryptWithPassphrase(backupPath, chainArchivePath, activePassphrase, escrowPath); err != nil {
+						return fmt.Errorf("failed to decrypt %s via passphrase: %w", filepath.Base(backupPath), err)
+					}
+				} else {
+					return fmt.Errorf("decryption key not found: %s", keyPath)
 				}
 			} else {
 				chainArchivePath = backupPath
@@ -192,6 +229,14 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	}
 
 	ui.PrintVerbose("Files: %d", len(meta.Files))
+	debuglog.Infof("restore", "loaded backup meta host=%s files=%d phoenix=%v phase=%s", meta.Hostname, len(meta.Files), restorePhoenix, restorePhase)
+
+	if restorePhoenix {
+		return runPhoenixRestore(extractDir, tempDir, meta, cfg, restoreNoTUI || !cfg.IsRestoreTUIEnabled(), restoreDryRun, restorePhase, restorePruneUnused)
+	}
+	if strings.TrimSpace(restorePlanFile) != "" {
+		return runPlannedRestore(extractDir, tempDir, meta, strings.TrimSpace(restorePlanFile), restoreDryRun)
+	}
 
 	packagesDir := filepath.Join(extractDir, "packages")
 	macosDefaultsFile := filepath.Join(extractDir, "macos-defaults", "macos-defaults.json")
@@ -359,6 +404,9 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		}
 
 		successCount = len(filesToRestore) - skippedCount
+		if homeDir, err := os.UserHomeDir(); err == nil {
+			_ = phoenix.FixSSHPermissions(homeDir)
+		}
 	}
 
 	homeDir, _ := os.UserHomeDir()
@@ -407,20 +455,30 @@ func runRestore(cmd *cobra.Command, args []string) error {
 
 	if options.InstallHomebrew && fileExists(filepath.Join(persistentPackagesDir, "Brewfile")) {
 		brewfilePath := filepath.Join(persistentPackagesDir, "Brewfile")
+		appUsage, _ := usage.Load(filepath.Join(persistentPackagesDir, "app-usage.json"))
 
 		// Parse Brewfile into individual items
 		items, err := packager.ParseBrewfile(brewfilePath)
 		if err != nil {
 			ui.PrintWarning("Failed to parse Brewfile: %v", err)
 		} else if !useNoTUI && len(items) > 0 {
-			// Show package picker if not in no-TUI mode
+			// Show package picker with Spotlight usage badges if available
 			var tuiItems []tui.BrewPackageItem
 			for _, item := range items {
+				label := packager.FormatBrewfileItem(item)
+				unselected := false
+				if item.Type == "cask" && len(appUsage) > 0 {
+					if u, ok := usage.MatchCask(item.Name, appUsage); ok {
+						label += " " + usage.FormatBadge(u)
+						unselected = u.ShouldPruneByDefault()
+					}
+				}
 				tuiItems = append(tuiItems, tui.BrewPackageItem{
-					Type:    item.Type,
-					Name:    item.Name,
-					Label:   packager.FormatBrewfileItem(item),
-					RawLine: item.RawLine,
+					Type:              item.Type,
+					Name:              item.Name,
+					Label:             label,
+					RawLine:           item.RawLine,
+					DefaultUnselected: unselected,
 				})
 			}
 

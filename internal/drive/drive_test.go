@@ -1,0 +1,86 @@
+package drive
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/harshpatel5940/stash/internal/config"
+	"github.com/harshpatel5940/stash/internal/crypto"
+)
+
+func TestIdentifySyncAndRescueKit(t *testing.T) {
+	volumesRoot := t.TempDir()
+	driveMount := filepath.Join(volumesRoot, "SamsungT7")
+	backupDir := t.TempDir()
+	if err := os.MkdirAll(driveMount, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create sample backup + escrow file + raw key (raw key must NOT be copied!)
+	_ = os.WriteFile(filepath.Join(backupDir, "backup-2026-12-03-120000.tar.gz.age"), []byte("encrypted-archive-data"), 0644)
+	_ = os.WriteFile(filepath.Join(backupDir, crypto.DefaultEscrowFilename), []byte("escrowed-key"), 0600)
+	_ = os.WriteFile(filepath.Join(backupDir, ".stash.key"), []byte("RAW-SECRET-NEVER-COPY"), 0600)
+
+	info, err := IdentifyDrive(driveMount)
+	if err != nil {
+		t.Fatalf("IdentifyDrive failed: %v", err)
+	}
+	if info.UUID == "" {
+		t.Fatal("expected non-empty drive UUID")
+	}
+
+	reg := []config.DriveConfig{{
+		Name:      info.Name,
+		UUID:      info.UUID,
+		MountPath: driveMount,
+		Subdir:    "stash-backups",
+		AutoSync:  true,
+		RescueKit: true,
+	}}
+
+	mounted := FindMountedDrives(reg, volumesRoot)
+	if len(mounted) != 1 {
+		t.Fatalf("expected 1 mounted drive, got %d", len(mounted))
+	}
+
+	// Fake stash binary
+	fakeBin := filepath.Join(t.TempDir(), "stash")
+	_ = os.WriteFile(fakeBin, []byte("#!/bin/sh\necho stash\n"), 0755)
+
+	rep, err := SyncToDrive(backupDir, mounted[0], fakeBin, true)
+	if err != nil {
+		t.Fatalf("SyncToDrive failed: %v", err)
+	}
+	if len(rep.CopiedFiles) != 2 || !rep.EscrowCopied || !rep.RescueKitUpdated {
+		t.Fatalf("unexpected sync report: %+v", rep)
+	}
+	if _, err := os.Stat(filepath.Join(driveMount, "stash-backups", ".stash.key")); err == nil {
+		t.Fatal("raw .stash.key must never be copied to external drive!")
+	}
+	if _, err := os.Stat(filepath.Join(driveMount, "RESTORE_MY_MAC.command")); err != nil {
+		t.Fatalf("expected RESTORE_MY_MAC.command on drive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(driveMount, "stash-rescue", "stash")); err != nil {
+		t.Fatalf("expected portable stash binary on drive: %v", err)
+	}
+
+	// Second sync should skip unchanged files
+	rep2, err := SyncToDrive(backupDir, mounted[0], fakeBin, true)
+	if err != nil {
+		t.Fatalf("second SyncToDrive failed: %v", err)
+	}
+	if len(rep2.CopiedFiles) != 0 || rep2.SkippedFiles != 2 {
+		t.Fatalf("expected 0 copied and 2 skipped on repeat sync, got %+v", rep2)
+	}
+}
+
+func TestGenerateLaunchAgentPlist(t *testing.T) {
+	plist := GenerateLaunchAgentPlist("/opt/homebrew/bin/stash", "/Users/dev/.stash/logs/drive-sync.log")
+	for _, want := range []string{"<key>StartOnMount</key>", "<true/>", "com.stash.drive-sync", "--on-mount"} {
+		if !strings.Contains(plist, want) {
+			t.Fatalf("expected plist to contain %q:\n%s", want, plist)
+		}
+	}
+}

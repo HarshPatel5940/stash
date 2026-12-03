@@ -2,11 +2,13 @@ package packager
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type AppInfo struct {
@@ -104,7 +106,11 @@ func (p *Packager) CollectMAS() error {
 		return fmt.Errorf("mas not installed")
 	}
 
-	output, err := exec.Command("mas", "list").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "mas", "list")
+	cmd.WaitDelay = 2 * time.Second
+	output, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("mas list failed: %v", err)
 	}

@@ -63,22 +63,36 @@ go install github.com/harshpatel5940/stash@latest
 ## Usage
 
 ```bash
+# Launch the local Web Dashboard Control Center (localhost-only)
+stash start
+
 # Setup
 stash init
-# Skip dependency installs:
-# stash init --skip-deps
 
-# Backup
-stash backup
+# Pre-nuke readiness scorecard, storage bloat & archive verification
+stash preflight
+stash bloat
+stash verify
 
-# List backups
-stash list
+# Backup (with Git WIP vaulting + modern AI/dev configs + Spotlight usage)
+stash backup --vault-wip
 
-# Show metadata + note
-stash info 1
+# Passphrase key escrow & QR recovery card
+stash key escrow
+stash key qr
 
-# Restore by ID or name (copy .stash.key first!)
+# External SSD auto-sync (macOS StartOnMount) + self-bootstrapping Rescue Kit
+stash drive register /Volumes/MySSD
+stash drive sync --verify
+
+# Restore (interactive TUI, 3-phase Phoenix mode, or selective JSON plan)
 stash restore 1
+stash phoenix 1
+stash finish
+
+# Secret-redacted debug logs (pass --debug on any command)
+stash backup --debug
+stash logs latest
 ```
 
 ---

@@ -13,7 +13,9 @@ import (
 	"github.com/harshpatel5940/stash/internal/cleanup"
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
+	"github.com/harshpatel5940/stash/internal/debuglog"
 	"github.com/harshpatel5940/stash/internal/defaults"
+	"github.com/harshpatel5940/stash/internal/devconfigs"
 	"github.com/harshpatel5940/stash/internal/docker"
 	"github.com/harshpatel5940/stash/internal/dockprefs"
 	stasherrors "github.com/harshpatel5940/stash/internal/errors"
@@ -28,6 +30,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/recovery"
 	"github.com/harshpatel5940/stash/internal/stats"
 	"github.com/harshpatel5940/stash/internal/ui"
+	"github.com/harshpatel5940/stash/internal/usage"
 	"github.com/harshpatel5940/stash/internal/wallpaper"
 	"github.com/spf13/cobra"
 )
@@ -42,6 +45,7 @@ var (
 	backupKeepCount    int
 	backupSkipBrowsers bool
 	backupIncremental  bool
+	backupVaultWIP     bool
 )
 
 var backupCmd = &cobra.Command{
@@ -78,6 +82,7 @@ func init() {
 	backupCmd.Flags().IntVar(&backupKeepCount, "keep", 5, "Number of backups to keep (older ones auto-deleted)")
 	backupCmd.Flags().BoolVar(&backupSkipBrowsers, "skip-browsers", false, "Skip browser data backup")
 	backupCmd.Flags().BoolVarP(&backupIncremental, "incremental", "i", false, "Perform incremental backup (only changed files)")
+	backupCmd.Flags().BoolVar(&backupVaultWIP, "vault-wip", false, "Vault uncommitted diffs, stashes, and untracked WIP files from dirty git repos")
 }
 
 func runBackup(cmd *cobra.Command, args []string) error {
@@ -193,6 +198,8 @@ func runBackup(cmd *cobra.Command, args []string) error {
 		"shell-history",
 		"browser-data",
 		"git-repos",
+		"git-wip",
+		"dev-configs",
 		"fonts",
 		"docker",
 		"kubernetes",
@@ -228,6 +235,11 @@ func runBackup(cmd *cobra.Command, args []string) error {
 		{"DockPrefs", func() error { return backupDockPrefs(tempDir, meta) }},
 		{"Wallpaper", func() error { return backupWallpaper(tempDir, meta) }},
 		{"Firewall", func() error { return backupFirewall(tempDir, meta) }},
+		{"AppUsage", func() error { return backupAppUsage(tempDir, meta) }},
+	}
+
+	if cfg.IsDevConfigsEnabled() {
+		tasks = append(tasks, backupTask{"DevConfigs", func() error { return backupDevConfigs(tempDir, meta) }})
 	}
 
 	if cfg.IsBrowsersEnabled() && !backupSkipBrowsers {
@@ -350,10 +362,11 @@ func runBackup(cmd *cobra.Command, args []string) error {
 		ui.PrintWarning("Backup is NOT encrypted (--no-encrypt)")
 	} else {
 		ui.PrintVerbose("Encrypting backup...")
-		encryptor := crypto.NewEncryptor(cfg.EncryptionKey)
+		encryptor := crypto.NewEncryptorWithRecipients(cfg.EncryptionKey, cfg.GetExtraRecipients())
 		encryptedPath := archivePath + ".age"
 
-		ui.PrintVerbose("Using key: %s", cfg.EncryptionKey)
+		ui.PrintVerbose("Using key: %s (extra recipients: %d)", cfg.EncryptionKey, len(cfg.GetExtraRecipients()))
+		debuglog.Infof("backup", "encrypting archive=%s extra_recipients=%d", archivePath, len(cfg.GetExtraRecipients()))
 
 		if err := encryptor.Encrypt(archivePath, encryptedPath); err != nil {
 			if spinner != nil {
@@ -926,6 +939,22 @@ func backupGitRepos(tempDir string, meta *metadata.Metadata, cfg *config.Config)
 		return err
 	}
 
+	if backupVaultWIP && len(reposNeedingAttention) > 0 {
+		wipDir := filepath.Join(tempDir, "git-wip")
+		vaulted := 0
+		for _, repo := range reposNeedingAttention {
+			if b, err := gittracker.VaultWIP(repo, wipDir); err == nil && b != nil {
+				vaulted++
+			}
+		}
+		if vaulted > 0 {
+			debuglog.Infof("backup", "vaulted WIP bundles for %d dirty repo(s)", vaulted)
+			if backupVerbose {
+				fmt.Printf("  ✓ Vaulted WIP patches/stashes for %d dirty repo(s)\n", vaulted)
+			}
+		}
+	}
+
 	count := gt.GetCount()
 	if count > 0 {
 		meta.AddFileInfo(metadata.FileInfo{
@@ -1117,6 +1146,73 @@ func backupFirewall(tempDir string, meta *metadata.Metadata) error {
 	})
 	if backupVerbose {
 		fmt.Println("  ✓ Backed up Application Firewall state")
+	}
+	return nil
+}
+
+func backupDevConfigs(tempDir string, meta *metadata.Metadata) error {
+	if backupDryRun {
+		if backupVerbose {
+			fmt.Println("  [DRY RUN] Would backup modern AI/dev configs (Claude, Cursor, Zed, Ghostty, Karabiner, AeroSpace, system glue)")
+		}
+		return nil
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	outDir := filepath.Join(tempDir, "dev-configs")
+	collector := devconfigs.NewCollector(homeDir, outDir)
+	items, err := collector.CollectAll()
+	if err != nil {
+		debuglog.Warnf("backup", "devconfigs error: %v", err)
+		return nil
+	}
+	for _, it := range items {
+		if !it.AutoRestore {
+			continue
+		}
+		mode := os.FileMode(0644)
+		if it.IsDir {
+			mode = 0755
+		}
+		meta.AddFileInfo(metadata.FileInfo{
+			OriginalPath: it.OriginalPath,
+			BackupPath:   it.BackupRelPath,
+			Size:         it.Size,
+			Mode:         mode,
+			IsDir:        it.IsDir,
+		})
+	}
+	if len(items) > 0 {
+		meta.SetPackageCount("dev-configs", len(items))
+		debuglog.Infof("backup", "captured %d modern dev/AI config item(s)", len(items))
+		if backupVerbose {
+			fmt.Printf("  ✓ Backed up %d modern dev/AI config(s)\n", len(items))
+		}
+	}
+	return nil
+}
+
+func backupAppUsage(tempDir string, meta *metadata.Metadata) error {
+	if backupDryRun {
+		if backupVerbose {
+			fmt.Println("  [DRY RUN] Would scan macOS Spotlight app last-used dates for no-bloat restore")
+		}
+		return nil
+	}
+	apps, err := usage.ScanApplications(nil)
+	if err != nil || len(apps) == 0 {
+		return nil
+	}
+	outPath := filepath.Join(tempDir, "packages", "app-usage.json")
+	if err := usage.Save(outPath, apps); err != nil {
+		debuglog.Warnf("backup", "app-usage save failed: %v", err)
+		return nil
+	}
+	debuglog.Infof("backup", "recorded Spotlight usage telemetry for %d app(s)", len(apps))
+	if backupVerbose {
+		fmt.Printf("  ✓ Recorded Spotlight usage for %d application(s)\n", len(apps))
 	}
 	return nil
 }

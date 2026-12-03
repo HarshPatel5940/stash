@@ -16,6 +16,15 @@ import (
 // Verbose controls whether detailed output is shown
 var Verbose = false
 
+// LogHook, if set, receives all UI messages for persistent debug logging.
+var LogHook func(level, msg string)
+
+func emitLog(level, msg string) {
+	if LogHook != nil {
+		LogHook(level, msg)
+	}
+}
+
 // Color palette
 var (
 	colorSuccess = lipgloss.Color("40")  // Green
@@ -67,30 +76,35 @@ func PrintResult(icon, message string) {
 // PrintSuccess prints a success message
 func PrintSuccess(format string, a ...interface{}) {
 	msg := fmt.Sprintf(format, a...)
+	emitLog("INFO", msg)
 	fmt.Printf("%s %s\n", IconSuccess, msg)
 }
 
 // PrintError prints an error message
 func PrintError(format string, a ...interface{}) {
 	msg := fmt.Sprintf(format, a...)
+	emitLog("ERROR", msg)
 	fmt.Printf("%s %s\n", IconError, msg)
 }
 
 // PrintWarning prints a warning message
 func PrintWarning(format string, a ...interface{}) {
 	msg := fmt.Sprintf(format, a...)
+	emitLog("WARN", msg)
 	fmt.Printf("%s %s\n", IconWarning, msg)
 }
 
 // PrintInfo prints an info message
 func PrintInfo(format string, a ...interface{}) {
 	msg := fmt.Sprintf(format, a...)
+	emitLog("INFO", msg)
 	fmt.Printf("%s %s\n", IconInfo, msg)
 }
 
 // PrintDim prints dimmed/secondary text
 func PrintDim(format string, a ...interface{}) {
 	msg := fmt.Sprintf(format, a...)
+	emitLog("DEBUG", msg)
 	fmt.Println(dimStyle.Render(msg))
 }
 
@@ -100,8 +114,9 @@ func PrintDim(format string, a ...interface{}) {
 
 // PrintVerbose prints only if verbose mode is enabled
 func PrintVerbose(format string, a ...interface{}) {
+	msg := fmt.Sprintf(format, a...)
+	emitLog("DEBUG", msg)
 	if Verbose {
-		msg := fmt.Sprintf(format, a...)
 		fmt.Println(dimStyle.Render("  " + msg))
 	}
 }

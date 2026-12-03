@@ -3,31 +3,61 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
+	"github.com/harshpatel5940/stash/internal/debuglog"
+	"github.com/harshpatel5940/stash/internal/ui"
 	"github.com/spf13/cobra"
 )
 
-var Version = "1.4.1"
+var Version = "2.0.0"
+
+var (
+	globalDebug    bool
+	globalDebugLog string
+)
 
 var rootCmd = &cobra.Command{
 	Use:   "stash",
-	Short: "A Mac backup CLI tool",
-	Long: `Stash is a simple Go CLI tool that helps you quickly reset your Mac
-and restore to a fresh state with all apps, configs, and secrets intact.
+	Short: "A Mac backup & reset toolkit",
+	Long: `Stash is a Go CLI toolkit that helps you safely reset your Mac
+and restore to a clean, fast state with all apps, configs, and secrets intact.
 
-It backs up:
-  - Dotfiles (.zshrc, .gitconfig, etc.)
-  - Secret files (SSH, GPG, AWS credentials)
-  - Application configs (~/.config)
-  - .env and .pem files from your projects
-  - Package lists (Homebrew, MAS, VS Code, npm)
+It covers the full Mac reset lifecycle:
+  - Pre-flight audit, APFS/System Data bloat forensics, & archive verification
+  - Encrypted backups (age + passphrase key escrow & QR recovery cards)
+  - Auto-syncing external rescue drives (macOS StartOnMount + self-bootstrapping restore)
+  - Phoenix phased restore with Spotlight app-usage pruning & repo/.env/WIP re-hydration
+  - Post-reset macOS privacy permission concierge (stash finish)
 
-All backups are encrypted using age for security.`,
+Pass --debug (or --debug-log <path>) on any command to record a secret-redacted
+diagnostic log you can attach to bug reports.`,
 	Version: Version,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		envDebug := strings.EqualFold(os.Getenv("STASH_DEBUG"), "1") ||
+			strings.EqualFold(os.Getenv("STASH_DEBUG"), "true")
+		if globalDebug || strings.TrimSpace(globalDebugLog) != "" || envDebug {
+			_, err := debuglog.Init(globalDebugLog, Version, cmd.CommandPath(), os.Args[1:])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not initialize debug log: %v\n", err)
+			} else {
+				ui.LogHook = func(level, msg string) {
+					debuglog.Logf(level, "ui", "%s", msg)
+				}
+				debuglog.Infof("cmd", "invoked %s", cmd.CommandPath())
+			}
+		}
+		return nil
+	},
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	err := rootCmd.Execute()
+	if savedLog := debuglog.Close(err); savedLog != "" {
+		ui.LogHook = nil
+		fmt.Fprintf(os.Stderr, "\nDebug log saved: %s (secrets redacted — safe to share in issues)\n", savedLog)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -37,4 +67,7 @@ func init() {
 	rootCmd.CompletionOptions.DisableDefaultCmd = false
 	rootCmd.SilenceErrors = true
 	rootCmd.SilenceUsage = true
+
+	rootCmd.PersistentFlags().BoolVar(&globalDebug, "debug", false, "Save secret-redacted debug log to ~/.stash/logs/")
+	rootCmd.PersistentFlags().StringVar(&globalDebugLog, "debug-log", "", "Write secret-redacted debug log to a specific file path (implies --debug)")
 }
