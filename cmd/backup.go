@@ -239,7 +239,7 @@ func runBackup(cmd *cobra.Command, args []string) error {
 	}
 
 	if cfg.IsDevConfigsEnabled() {
-		tasks = append(tasks, backupTask{"DevConfigs", func() error { return backupDevConfigs(tempDir, meta) }})
+		tasks = append(tasks, backupTask{"DevConfigs", func() error { return backupDevConfigs(tempDir, meta, cfg) }})
 	}
 
 	if cfg.IsBrowsersEnabled() && !backupSkipBrowsers {
@@ -835,6 +835,9 @@ func backupShellHistory(tempDir string, meta *metadata.Metadata, arch *archiver.
 		}
 
 		destPath := filepath.Join(historyDir, histFile)
+		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+			continue
+		}
 		if err := arch.CopyFile(srcPath, destPath); err != nil {
 			if backupVerbose {
 				fmt.Printf("  ⚠️  Failed to backup %s: %v\n", histFile, err)
@@ -1150,10 +1153,10 @@ func backupFirewall(tempDir string, meta *metadata.Metadata) error {
 	return nil
 }
 
-func backupDevConfigs(tempDir string, meta *metadata.Metadata) error {
+func backupDevConfigs(tempDir string, meta *metadata.Metadata, cfg *config.Config) error {
 	if backupDryRun {
 		if backupVerbose {
-			fmt.Println("  [DRY RUN] Would backup modern AI/dev configs (Claude, Cursor, Zed, Ghostty, Karabiner, AeroSpace, system glue)")
+			fmt.Println("  [DRY RUN] Would backup modern AI/dev configs & all Claude/project AI memory notes")
 		}
 		return nil
 	}
@@ -1163,6 +1166,19 @@ func backupDevConfigs(tempDir string, meta *metadata.Metadata) error {
 	}
 	outDir := filepath.Join(tempDir, "dev-configs")
 	collector := devconfigs.NewCollector(homeDir, outDir)
+
+	// Merge SearchPaths + Git.SearchDirs so all project roots are scanned for AI memory & context
+	var projectRoots []string
+	seenRoots := map[string]bool{}
+	for _, p := range append(append([]string{}, cfg.SearchPaths...), cfg.GetGitSearchDirs()...) {
+		clean := filepath.Clean(p)
+		if clean != "" && !seenRoots[clean] {
+			seenRoots[clean] = true
+			projectRoots = append(projectRoots, clean)
+		}
+	}
+	collector.SetProjectDirs(projectRoots, cfg.GetGitMaxDepth())
+
 	items, err := collector.CollectAll()
 	if err != nil {
 		debuglog.Warnf("backup", "devconfigs error: %v", err)

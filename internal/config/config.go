@@ -161,7 +161,7 @@ func DefaultConfig() *Config {
 			Directories: []string{".ssh", ".gnupg", ".aws"},
 		},
 		ShellHistory: &ShellHistoryConfig{
-			Files: []string{".zsh_history", ".bash_history", ".zhistory"},
+			Files: []string{".zsh_history", ".bash_history", ".zhistory", ".local/share/fish/fish_history"},
 		},
 		Git: &GitConfig{
 			SearchDirs: []string{
@@ -328,7 +328,7 @@ func (c *Config) GetShellHistoryFiles() []string {
 	if c.ShellHistory != nil && len(c.ShellHistory.Files) > 0 {
 		return c.ShellHistory.Files
 	}
-	return []string{".zsh_history", ".bash_history", ".zhistory"}
+	return []string{".zsh_history", ".bash_history", ".zhistory", ".local/share/fish/fish_history"}
 }
 
 // GetSecretDirs returns secret directories to backup

@@ -117,10 +117,12 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 	// Index vaulted WIP bundles by RepoPath
 	wipIndex := indexWIPBundles(filepath.Join(extractDir, "git-wip"))
 
-	// Collect env/pem file entries from backup metadata for targeted injection
+	// Collect env/pem and per-project AI memory/context entries for targeted injection
 	var secretFiles []metadata.FileInfo
 	for _, f := range backupFiles {
-		if strings.HasPrefix(f.BackupPath, "env-files/") || strings.HasPrefix(f.BackupPath, "pem-files/") {
+		if strings.HasPrefix(f.BackupPath, "env-files/") ||
+			strings.HasPrefix(f.BackupPath, "pem-files/") ||
+			strings.HasPrefix(f.BackupPath, "dev-configs/project-ai/") {
 			secretFiles = append(secretFiles, f)
 		}
 	}
@@ -144,9 +146,9 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 			defer func() { <-sem }()
 
 			dest := expandTilde(repo.Path)
-			alreadyExists := dirExists(dest)
+			isGitRepo := dirExists(filepath.Join(dest, ".git"))
 
-			if !alreadyExists {
+			if !isGitRepo {
 				if dryRun {
 					mu.Lock()
 					rep.ClonedRepos = append(rep.ClonedRepos, dest)
@@ -159,8 +161,23 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 					mu.Unlock()
 					return
 				}
+
+				// If Phase 1 already placed .env or project AI memory files into dest,
+				// stash them temporarily so `git clone` has a clean empty target directory.
+				var overlayTmp string
+				if dirExists(dest) {
+					overlayTmp = dest + ".stash-overlay"
+					_ = os.RemoveAll(overlayTmp)
+					if err := os.Rename(dest, overlayTmp); err != nil {
+						overlayTmp = ""
+					}
+				}
+
 				cmd := exec.Command("git", "clone", repo.RemoteURL, dest)
 				if out, err := cmd.CombinedOutput(); err != nil {
+					if overlayTmp != "" && !dirExists(dest) {
+						_ = os.Rename(overlayTmp, dest)
+					}
 					mu.Lock()
 					rep.FailedRepos = append(rep.FailedRepos, fmt.Sprintf("%s: %s", dest, strings.TrimSpace(string(out))))
 					mu.Unlock()
@@ -168,6 +185,10 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 				}
 				if repo.Branch != "" && repo.Branch != "HEAD" {
 					_ = exec.Command("git", "-C", dest, "checkout", repo.Branch).Run()
+				}
+				if overlayTmp != "" {
+					overlayDir(overlayTmp, dest)
+					_ = os.RemoveAll(overlayTmp)
 				}
 				mu.Lock()
 				rep.ClonedRepos = append(rep.ClonedRepos, dest)
@@ -278,4 +299,23 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		_ = os.Chmod(dst, mode)
 	}
 	return nil
+}
+
+func overlayDir(srcRoot, dstRoot string) {
+	_ = filepath.WalkDir(srcRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcRoot, path)
+		if err != nil {
+			return nil
+		}
+		info, err := d.Info()
+		mode := os.FileMode(0644)
+		if err == nil {
+			mode = info.Mode()
+		}
+		_ = copyFile(path, filepath.Join(dstRoot, rel), mode)
+		return nil
+	})
 }

@@ -56,6 +56,10 @@ func categorizeBackupFile(f metadata.FileInfo) string {
 		return "SSH & Secrets"
 	case strings.HasPrefix(bp, "env-files/") || strings.HasPrefix(bp, "pem-files/"):
 		return ".env & .pem"
+	case strings.HasPrefix(bp, "dev-configs/ai/claude/projects/") ||
+		strings.HasPrefix(bp, "dev-configs/project-ai/") ||
+		strings.Contains(bp, "/memories"):
+		return "AI Memory & Notes"
 	case strings.HasPrefix(bp, "dev-configs/"):
 		return "AI & Dev Configs"
 	case strings.HasPrefix(bp, "dotfiles/"):

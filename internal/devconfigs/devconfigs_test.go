@@ -63,3 +63,80 @@ func TestCollectAllCapturesModernDevConfigs(t *testing.T) {
 		t.Fatalf("expected manifest.json to be written: %v", err)
 	}
 }
+
+func TestCollectClaudeProjectMemoriesAndWorkspaceAIContext(t *testing.T) {
+	home := t.TempDir()
+	out := filepath.Join(t.TempDir(), "dev-configs")
+
+	files := map[string]string{
+		// Global Claude state + skills
+		".claude.json":                                                              `{"mcpServers":{"demo":{}}}`,
+		".agents/skills/caveman/SKILL.md":                                           "# caveman skill",
+		".gemini/skills/custom/SKILL.md":                                            "# gemini skill",
+		// Per-project Claude memory notes (MUST be captured)
+		".claude/projects/-Users-dev-Documents-zuri/memory/MEMORY.md":               "# Zuri Memory\n- no co-author",
+		".claude/projects/-Users-dev-Documents-zuri/memory/zuri-backend-rework.md":  "# Backend Rework Notes",
+		".claude/projects/-Users-dev-Documents-tlhc/memory/MEMORY.md":               "# TLHC Memory",
+		// Bulky session transcript inside ~/.claude/projects (MUST be skipped!)
+		".claude/projects/-Users-dev-Documents-zuri/session-123.jsonl":              `{"huge":"transcript"}`,
+		// Workspace per-project AI context & gitignored local memory files
+		"Documents/zuri/CLAUDE.local.md":                                            "# Local personal Claude notes",
+		"Documents/zuri/.claude/settings.local.json":                                `{"permissions":{}}`,
+		"Documents/zuri/.claude/memory/topic.md":                                    "# Repo-local memory",
+		"Documents/zuri/.claude/sessions/skip.jsonl":                                `{"skip":true}`,
+		"Documents/zuri/.cursor/rules/arch.mdc":                                     "always use strict types",
+		"Documents/zuri/node_modules/pkg/CLAUDE.md":                                 "MUST SKIP node_modules",
+	}
+
+	for rel, content := range files {
+		full := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := NewCollectorNoExec(home, out)
+	// Pass overlapping roots to verify deduplication too
+	c.SetProjectDirs([]string{filepath.Join(home, "Documents"), filepath.Join(home, "Documents", "zuri")}, 5)
+
+	items, err := c.CollectAll()
+	if err != nil {
+		t.Fatalf("CollectAll failed: %v", err)
+	}
+
+	origPaths := map[string]int{}
+	for _, it := range items {
+		origPaths[it.OriginalPath]++
+	}
+
+	mustHave := []string{
+		"~/.claude.json",
+		"~/.agents/skills",
+		"~/.gemini/skills",
+		"~/.claude/projects/-Users-dev-Documents-zuri/memory",
+		"~/.claude/projects/-Users-dev-Documents-tlhc/memory",
+		"~/Documents/zuri/CLAUDE.local.md",
+		"~/Documents/zuri/.claude/settings.local.json",
+		"~/Documents/zuri/.claude/memory/topic.md",
+		"~/Documents/zuri/.cursor/rules/arch.mdc",
+	}
+	for _, want := range mustHave {
+		if origPaths[want] != 1 {
+			t.Errorf("expected %q captured exactly once, count=%d (all=%v)", want, origPaths[want], origPaths)
+		}
+	}
+
+	// Verify memory files actually exist in backup output and .jsonl / node_modules were skipped
+	if _, err := os.Stat(filepath.Join(out, "ai/claude/projects/-Users-dev-Documents-zuri/memory/zuri-backend-rework.md")); err != nil {
+		t.Errorf("expected topic memory file copied: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "ai/claude/projects/-Users-dev-Documents-zuri/session-123.jsonl")); err == nil {
+		t.Error("session .jsonl transcript must NOT be backed up")
+	}
+	if origPaths["~/Documents/zuri/node_modules/pkg/CLAUDE.md"] > 0 {
+		t.Error("node_modules CLAUDE.md must NOT be backed up")
+	}
+}

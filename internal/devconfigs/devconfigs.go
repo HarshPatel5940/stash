@@ -30,9 +30,11 @@ type CapturedItem struct {
 
 // Collector scans and copies modern dev/AI configs into outputDir.
 type Collector struct {
-	homeDir   string
-	outputDir string // e.g. <tempDir>/dev-configs
-	runCmds   bool
+	homeDir     string
+	outputDir   string // e.g. <tempDir>/dev-configs
+	projectDirs []string
+	maxDepth    int
+	runCmds     bool
 }
 
 // NewCollector creates a Collector rooted at the user's home directory.
@@ -40,6 +42,7 @@ func NewCollector(homeDir, outputDir string) *Collector {
 	return &Collector{
 		homeDir:   homeDir,
 		outputDir: outputDir,
+		maxDepth:  5,
 		runCmds:   true,
 	}
 }
@@ -49,7 +52,16 @@ func NewCollectorNoExec(homeDir, outputDir string) *Collector {
 	return &Collector{
 		homeDir:   homeDir,
 		outputDir: outputDir,
+		maxDepth:  5,
 		runCmds:   false,
+	}
+}
+
+// SetProjectDirs configures workspace directories scanned for per-project AI memory & context files.
+func (c *Collector) SetProjectDirs(dirs []string, maxDepth int) {
+	c.projectDirs = dirs
+	if maxDepth > 0 {
+		c.maxDepth = maxDepth
 	}
 }
 
@@ -65,22 +77,39 @@ type targetSpec struct {
 
 func defaultTargets() []targetSpec {
 	return []targetSpec{
-		// AI & modern editors
+		// AI & modern editors (global configs, MCP, skills, hooks, agents)
+		{"ai", "Claude global state & MCP", ".claude.json", "", "ai/claude/dot-claude.json", false, true},
+		{"ai", "Claude inner config", ".claude/.claude.json", "", "ai/claude/inner-claude.json", false, true},
 		{"ai", "Claude settings", ".claude/settings.json", "", "ai/claude/settings.json", false, true},
+		{"ai", "Claude local settings", ".claude/settings.local.json", "", "ai/claude/settings.local.json", false, true},
+		{"ai", "Claude keybindings", ".claude/keybindings.json", "", "ai/claude/keybindings.json", false, true},
 		{"ai", "Claude instructions", ".claude/CLAUDE.md", "", "ai/claude/CLAUDE.md", false, true},
 		{"ai", "Claude commands", ".claude/commands", "", "ai/claude/commands", true, true},
 		{"ai", "Claude skills", ".claude/skills", "", "ai/claude/skills", true, true},
+		{"ai", "Claude agents", ".claude/agents", "", "ai/claude/agents", true, true},
+		{"ai", "Claude hooks", ".claude/hooks", "", "ai/claude/hooks", true, true},
+		{"ai", "Claude plugins", ".claude/plugins", "", "ai/claude/plugins", true, true},
+		{"ai", "Agent skills (~/.agents)", ".agents/skills", "", "ai/agents/skills", true, true},
+		{"ai", "Agent skill lock", ".agents/.skill-lock.json", "", "ai/agents/skill-lock.json", false, true},
 		{"ai", "Cursor settings", "Library/Application Support/Cursor/User/settings.json", "", "ai/cursor/settings.json", false, true},
 		{"ai", "Cursor keybindings", "Library/Application Support/Cursor/User/keybindings.json", "", "ai/cursor/keybindings.json", false, true},
 		{"ai", "Cursor MCP config", ".cursor/mcp.json", "", "ai/cursor/mcp.json", false, true},
+		{"ai", "Cursor global rules", ".cursor/rules", "", "ai/cursor/rules", true, true},
+		{"ai", "Cursor memories", ".cursor/memories", "", "ai/cursor/memories", true, true},
 		{"ai", "Windsurf MCP config", ".codeium/windsurf/mcp_config.json", "", "ai/windsurf/mcp_config.json", false, true},
 		{"ai", "Windsurf settings", "Library/Application Support/Windsurf/User/settings.json", "", "ai/windsurf/settings.json", false, true},
 		{"ai", "Zed settings", ".config/zed/settings.json", "", "ai/zed/settings.json", false, true},
 		{"ai", "Zed keymap", ".config/zed/keymap.json", "", "ai/zed/keymap.json", false, true},
 		{"ai", "Gemini settings", ".gemini/settings.json", "", "ai/gemini/settings.json", false, true},
 		{"ai", "Gemini instructions", ".gemini/GEMINI.md", "", "ai/gemini/GEMINI.md", false, true},
+		{"ai", "Gemini skills", ".gemini/skills", "", "ai/gemini/skills", true, true},
+		{"ai", "Gemini config", ".gemini/config", "", "ai/gemini/config", true, true},
+		{"ai", "Gemini projects map", ".gemini/projects.json", "", "ai/gemini/projects.json", false, true},
+		{"ai", "Gemini trusted folders", ".gemini/trustedFolders.json", "", "ai/gemini/trustedFolders.json", false, true},
 		{"ai", "Codex config", ".codex/config.toml", "", "ai/codex/config.toml", false, true},
 		{"ai", "Codex instructions", ".codex/instructions.md", "", "ai/codex/instructions.md", false, true},
+		{"ai", "Codex skills", ".codex/skills", "", "ai/codex/skills", true, true},
+		{"ai", "Codex memories", ".codex/memories", "", "ai/codex/memories", true, true},
 
 		// Power-user Mac terminals & window managers
 		{"tools", "Ghostty config", ".config/ghostty/config", "", "tools/ghostty/config", false, true},
@@ -160,6 +189,12 @@ func (c *Collector) CollectAll() ([]CapturedItem, error) {
 			})
 		}
 	}
+
+	// Capture Claude Code per-project memory notes (~/.claude/projects/*/memory)
+	captured = append(captured, c.collectClaudeProjectMemories()...)
+
+	// Capture workspace per-project AI instructions, memory notes, rules & MCP configs
+	captured = append(captured, c.collectWorkspaceProjectAI()...)
 
 	// Custom user LaunchAgents (excluding Apple & Stash's own auto-generated agent)
 	laDir := filepath.Join(c.homeDir, "Library", "LaunchAgents")
