@@ -220,6 +220,9 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 		if repos, err := phoenix.LoadGitRepos(extractDir); err == nil && len(repos) > 0 {
 			selectedRepos := selectReposForPhoenix(repos, useNoTUI, dryRun, pruneUnused, homeDir)
 			if len(selectedRepos) > 0 {
+				if !dryRun {
+					phoenix.EnsureSSHKeysLoaded(homeDir)
+				}
 				ui.PrintInfo("Re-hydrating %d Git repo(s) in parallel (clone + branch + .env + WIP)...", len(selectedRepos))
 				rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, dryRun)
 				ui.PrintSuccess("Repos: %d cloned, %d skipped, %d .env/.pem injected, %d WIP patch(es) reapplied",
@@ -254,6 +257,12 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 						installer := packager.NewInstaller(restoreVerbose)
 						if err := installer.InstallBrewPackages(guiBrewfile); err != nil {
 							warnings = append(warnings, fmt.Sprintf("GUI Homebrew: %v", err))
+						}
+						// Apps now exist: rebuild pinned Dock entries skipped in Phase 1.
+						if p := filepath.Join(extractDir, "dock", "dock.json"); fileExists(p) {
+							if err := dockprefs.NewManager("").Restore(p); err != nil {
+								warnings = append(warnings, fmt.Sprintf("Dock (post-install): %v", err))
+							}
 						}
 					}
 				}
@@ -509,6 +518,7 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 						fmt.Printf("  [REPO] %s (%s)\n", r.Path, r.RemoteURL)
 					}
 				} else {
+					phoenix.EnsureSSHKeysLoaded(homeDir)
 					rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, false)
 					ui.PrintSuccess("Repos: %d cloned, %d skipped, %d .env/.pem injected, %d WIP patch(es) reapplied",
 						len(rep.ClonedRepos), len(rep.SkippedRepos), rep.InjectedEnvs, rep.RestoredWIPs)
@@ -541,6 +551,9 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 				} else {
 					if err := installer.InstallBrewPackages(filteredPath); err != nil {
 						warnings = append(warnings, fmt.Sprintf("Homebrew: %v", err))
+					}
+					if p := filepath.Join(extractDir, "dock", "dock.json"); plan.RestoreMacOSDefaults && fileExists(p) {
+						_ = dockprefs.NewManager("").Restore(p)
 					}
 				}
 			}

@@ -95,6 +95,9 @@ func (m *Manager) Restore(backupFile string) error {
 	writeDockString("mineffect", prefs.MinEffect)
 	writeDockBool("show-recents", prefs.ShowRecents)
 
+	if !hasDockutil() {
+		ensureDockutil()
+	}
 	if hasDockutil() {
 		// dockutil regenerates bookmark data correctly against the live
 		// filesystem; preferred when present.
@@ -257,6 +260,26 @@ func writeDockBool(key string, val bool) {
 		v = "true"
 	}
 	_ = exec.Command("defaults", "write", "com.apple.dock", key, "-bool", v).Run()
+}
+
+// ensureDockutil installs dockutil via Homebrew when it is missing, so pinned
+// Dock apps can be rebuilt on a fresh Mac. Best-effort: silent if brew is absent.
+func ensureDockutil() {
+	for _, dir := range []string{"/opt/homebrew/bin", "/usr/local/bin"} {
+		if _, err := os.Stat(filepath.Join(dir, "brew")); err == nil &&
+			!strings.Contains(os.Getenv("PATH"), dir) {
+			_ = os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+dir)
+		}
+	}
+	if _, err := exec.LookPath("brew"); err != nil {
+		return
+	}
+	fmt.Println("  Installing dockutil via Homebrew (needed to restore pinned Dock apps)...")
+	cmd := exec.Command("brew", "install", "dockutil")
+	cmd.Env = append(os.Environ(), "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1")
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠️  brew install dockutil failed: %v\n", err)
+	}
 }
 
 func hasDockutil() bool {

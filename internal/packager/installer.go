@@ -85,6 +85,11 @@ func (i *Installer) InstallBrewPackages(brewfilePath string) error {
 	fmt.Printf("  Installing %d Brewfile entries (%d taps, %d brews, %d casks, %d MAS)...\n",
 		len(items), taps, brews, casks, masApps)
 
+	if casks > 0 {
+		stopSudo := WarmSudo("Some casks need admin rights. Enter your password once (not stored):")
+		defer stopSudo()
+	}
+
 	bar := ui.NewProgressBar(len(items), "Homebrew")
 
 	var (
