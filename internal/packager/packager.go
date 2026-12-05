@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/harshpatel5940/stash/internal/ui"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,8 @@ func (p *Packager) CollectAll() (map[string]int, error) {
 	if err := p.CollectHomebrew(); err == nil {
 		count := p.countLines(filepath.Join(p.outputDir, "Brewfile"))
 		counts["homebrew"] = count
+	} else {
+		ui.PrintWarning("Homebrew list NOT captured (apps would not be reinstalled on restore): %v", err)
 	}
 
 	if err := p.CollectMAS(); err == nil {

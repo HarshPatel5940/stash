@@ -10,7 +10,31 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var Version = "2.1.2"
+var Version = "2.1.3"
+
+// launchd (the drive auto-sync LaunchAgent) starts us with a minimal PATH that
+// has no Homebrew, so brew/mas/code/npm look "not installed" and their lists are
+// silently skipped from backups. Make sure the usual locations are searched.
+func init() {
+	ensureToolPaths()
+}
+
+func ensureToolPaths() {
+	path := os.Getenv("PATH")
+	have := map[string]bool{}
+	for _, d := range strings.Split(path, string(os.PathListSeparator)) {
+		have[d] = true
+	}
+	for _, d := range []string{"/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin"} {
+		if have[d] {
+			continue
+		}
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			path = path + string(os.PathListSeparator) + d
+		}
+	}
+	_ = os.Setenv("PATH", path)
+}
 
 var (
 	globalDebug    bool

@@ -542,6 +542,11 @@ func GenerateLaunchAgentPlist(stashBin, logFile string) string {
 		<string>--on-mount</string>
 		<string>--debug</string>
 	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
 	<key>StartOnMount</key>
 	<true/>
 	<key>ThrottleInterval</key>

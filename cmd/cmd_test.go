@@ -141,3 +141,11 @@ func TestBackupCmd(t *testing.T) {
 		t.Error("No .tar.gz backup file found")
 	}
 }
+
+func TestEnsureToolPathsKeepsExistingPath(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	ensureToolPaths()
+	if p := os.Getenv("PATH"); !strings.HasPrefix(p, "/usr/bin:/bin") {
+		t.Fatalf("existing PATH entries must stay first, got %q", p)
+	}
+}
