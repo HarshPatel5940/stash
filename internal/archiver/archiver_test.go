@@ -304,3 +304,41 @@ func TestSymlinkHandling(t *testing.T) {
 		t.Error("Symlink should be skipped during copy")
 	}
 }
+
+func TestExtractOverwritesShorterAndReadOnlyFiles(t *testing.T) {
+	tempDir := t.TempDir()
+	extractDir := filepath.Join(tempDir, "extracted")
+	a := NewArchiver()
+
+	mk := func(name, content string, mode os.FileMode) string {
+		src := filepath.Join(tempDir, name)
+		if err := os.MkdirAll(src, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(tempDir, name+".tar.gz")
+		if err := a.Create(src, out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	full := mk("full", "a much longer original file body", 0400)
+	incr := mk("incr", "short", 0400)
+
+	if err := a.Extract(full, extractDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Extract(incr, extractDir); err != nil {
+		t.Fatalf("second extract over read-only file failed: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(extractDir, "f.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "short" {
+		t.Fatalf("expected file to be replaced, got %q", got)
+	}
+}

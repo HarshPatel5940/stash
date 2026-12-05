@@ -48,33 +48,46 @@ func ParseBrewfile(brewfilePath string) ([]BrewfileItem, error) {
 	return items, nil
 }
 
-// parseBrewfileLine parses a single Brewfile line
+// parseBrewfileLine parses a single Brewfile line such as
+//
+//	brew "foo", restart_service: true
+//	cask "visual-studio-code"
+//	mas "Final Cut Pro", id: 424389933
+//
+// The name is the first (possibly quoted) argument; quoted names may contain
+// spaces and are followed by an optional comma and options.
 func parseBrewfileLine(line string) *BrewfileItem {
-	// Handle different Brewfile formats
 	parts := strings.Fields(line)
 	if len(parts) < 2 {
 		return nil
 	}
 
 	itemType := parts[0]
-
-	// Extract name (remove quotes if present)
-	name := parts[1]
-	name = strings.Trim(name, `"'`)
-
-	// Handle comma at end
-	name = strings.TrimSuffix(name, ",")
-
-	// Only process known types
-	if itemType == "tap" || itemType == "brew" || itemType == "cask" || itemType == "mas" {
-		return &BrewfileItem{
-			Type:    itemType,
-			Name:    name,
-			RawLine: line,
-		}
+	if itemType != "tap" && itemType != "brew" && itemType != "cask" && itemType != "mas" {
+		return nil
 	}
 
-	return nil
+	rest := strings.TrimSpace(line[len(itemType):])
+	var name string
+	if q := rest[0]; q == '"' || q == '\'' {
+		if end := strings.IndexByte(rest[1:], q); end >= 0 {
+			name = rest[1 : 1+end]
+		} else {
+			name = strings.Trim(rest, `"'`)
+		}
+	} else {
+		name = strings.TrimSuffix(strings.Fields(rest)[0], ",")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+
+	return &BrewfileItem{
+		Type:    itemType,
+		Name:    name,
+		RawLine: line,
+	}
 }
 
 // CreateFilteredBrewfile creates a new Brewfile with only selected items
@@ -86,14 +99,14 @@ func CreateFilteredBrewfile(items []BrewfileItem, outputPath string) error {
 	defer file.Close()
 
 	writer := bufio.NewWriter(file)
-	defer writer.Flush()
-
 	for _, item := range items {
 		if _, err := writer.WriteString(item.RawLine + "\n"); err != nil {
 			return fmt.Errorf("failed to write to Brewfile: %w", err)
 		}
 	}
-
+	if err := writer.Flush(); err != nil {
+		return fmt.Errorf("failed to write to Brewfile: %w", err)
+	}
 	return nil
 }
 

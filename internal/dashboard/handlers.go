@@ -1021,7 +1021,13 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isFlagLike(req.Backup) || isFlagLike(req.Drive) || isFlagLike(req.Phase) {
+		writeJSONError(w, http.StatusBadRequest, "invalid backup, drive or phase value")
+		return
+	}
+
 	var args []string
+	var env []string
 	var title string
 
 	switch req.Action {
@@ -1054,7 +1060,7 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 		title = "Verify Backup " + target
 		args = []string{"verify", target}
 		if req.Passphrase != "" {
-			args = append(args, "--passphrase", req.Passphrase)
+			env = append(env, passphraseEnv+"="+req.Passphrase)
 		}
 	case "preflight":
 		title = "Pre-Nuke Flight Check"
@@ -1089,7 +1095,7 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 			args = append(args, "--prune-unused")
 		}
 		if req.Passphrase != "" {
-			args = append(args, "--passphrase", req.Passphrase)
+			env = append(env, passphraseEnv+"="+req.Passphrase)
 		}
 	default:
 		writeJSONError(w, http.StatusBadRequest, "unsupported action: "+req.Action)
@@ -1100,7 +1106,7 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "--debug")
 	}
 
-	job, err := s.startJob(title, args)
+	job, err := s.startJob(title, args, env...)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1109,4 +1115,10 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 		"job_id": job.ID,
 		"title":  job.Title,
 	})
+}
+
+// isFlagLike reports values that would be parsed as CLI flags when passed
+// as positional arguments to the stash subprocess.
+func isFlagLike(v string) bool {
+	return strings.HasPrefix(strings.TrimSpace(v), "-")
 }

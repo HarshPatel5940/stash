@@ -85,10 +85,21 @@ func (df *DotfilesFinder) Find(additional []string) ([]string, error) {
 		return dotfiles, nil
 	}
 
+	// Shell history files are backed up separately under shell-history/;
+	// picking them up here too lists the same file twice in restore.
+	historyFiles := make(map[string]bool)
+	for _, h := range df.cfg.GetShellHistoryFiles() {
+		historyFiles[h] = true
+	}
+
 	for _, entry := range entries {
 		name := entry.Name()
 
 		if !strings.HasPrefix(name, ".") {
+			continue
+		}
+
+		if historyFiles[name] && !contains(additional, name) {
 			continue
 		}
 

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/harshpatel5940/stash/internal/config"
 )
 
 func TestNewDotfilesFinder(t *testing.T) {
@@ -364,5 +366,89 @@ func TestNonexistentSearchPath(t *testing.T) {
 
 	if err == nil && len(found) != 0 {
 		t.Error("Should return empty results for nonexistent path")
+	}
+}
+
+func TestEnvAndPemFinderSkipsNoiseDirs(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string) string {
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	keepEnv := write("app/.env")
+	keepPem := write("app/certs/server.pem")
+	write("app/.venv/lib/python3.10/site-packages/certifi/cacert.pem")
+	write("app/venv/lib/python3.12/site-packages/pip/cacert.pem")
+	write("other/lib/site-packages/x/.env")
+	write("web/.next-payu-prod/standalone/.env")
+	write("web/.next-inspect/standalone/.env")
+	write("web/.next/standalone/.env.production")
+	write("web/node_modules/pkg/.env")
+
+	f := NewEnvFilesFinder([]string{root}, nil)
+
+	envs, err := f.FindEnvFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(envs) != 1 || envs[0] != keepEnv {
+		t.Errorf("FindEnvFiles = %v, want only %s", envs, keepEnv)
+	}
+
+	pems, err := f.FindPemFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pems) != 1 || pems[0] != keepPem {
+		t.Errorf("FindPemFiles = %v, want only %s", pems, keepPem)
+	}
+}
+
+func TestIsNoiseDir(t *testing.T) {
+	for _, name := range []string{".venv", "venv", "site-packages", "node_modules", ".next", ".next-prod"} {
+		if !isNoiseDir(name) {
+			t.Errorf("isNoiseDir(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"app", ".nextjs-notes", "env", "config"} {
+		if isNoiseDir(name) {
+			t.Errorf("isNoiseDir(%q) = true, want false", name)
+		}
+	}
+}
+
+func TestFindDotfilesSkipsShellHistory(t *testing.T) {
+	tempHome := t.TempDir()
+	t.Setenv("HOME", tempHome)
+
+	for _, name := range []string{".zshrc", ".zsh_history", ".bash_history", ".custom_rc"} {
+		if err := os.WriteFile(filepath.Join(tempHome, name), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	df, err := NewDotfilesFinderWithConfig(config.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := df.Find(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range found {
+		base := filepath.Base(f)
+		if base == ".zsh_history" || base == ".bash_history" {
+			t.Errorf("shell history %s should be left to the shell-history backup", f)
+		}
+	}
+	if len(found) != 2 {
+		t.Errorf("expected .zshrc and .custom_rc, got %v", found)
 	}
 }

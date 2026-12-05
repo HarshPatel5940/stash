@@ -216,7 +216,10 @@ func Save(path string, apps []AppUsage) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-// Load reads AppUsage entries from JSON.
+// Load reads AppUsage entries from JSON. When no entry carries a last-used
+// date (Spotlight disabled, not indexed, or mdls timing out), the data has no
+// signal and every app would look "unused"; Load then returns nil so callers
+// fall back to selecting everything instead of silently pruning all casks.
 func Load(path string) ([]AppUsage, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -226,5 +229,18 @@ func Load(path string) ([]AppUsage, error) {
 	if err := json.Unmarshal(data, &apps); err != nil {
 		return nil, err
 	}
+	if !HasSignal(apps) {
+		return nil, nil
+	}
 	return apps, nil
+}
+
+// HasSignal reports whether at least one app has a recorded last-used date.
+func HasSignal(apps []AppUsage) bool {
+	for _, a := range apps {
+		if !a.LastUsed.IsZero() {
+			return true
+		}
+	}
+	return false
 }

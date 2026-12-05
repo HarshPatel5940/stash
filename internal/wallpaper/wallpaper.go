@@ -82,14 +82,20 @@ func (m *Manager) Restore(backupFile string) error {
 
 	for _, e := range entries {
 		target := e.Source
+		if !isImagePath(target) && e.Saved == "" {
+			// "missing value": the Mac used the system default or a dynamic
+			// wallpaper, which System Events cannot report or set by path.
+			fmt.Printf("  Wallpaper %d: system default or dynamic wallpaper, nothing to restore\n", e.Desktop)
+			continue
+		}
 		// If the original path is still present (e.g. a built-in), use it
 		// directly. Otherwise rehydrate from the backup copy.
 		if _, err := os.Stat(target); err != nil {
 			if e.Saved == "" {
-				fmt.Printf("  ⚠️  Wallpaper %d: original missing and no saved copy\n", e.Desktop)
+				fmt.Printf("  ⚠️  Wallpaper %d: %s is not on this Mac and the backup has no copy of it (it was unreadable at backup time)\n", e.Desktop, target)
 				continue
 			}
-			src := filepath.Join(backupDir, e.Saved)
+			src := filepath.Join(backupDir, filepath.Base(e.Saved))
 			restored := filepath.Join(wallpaperDir, e.Saved)
 			if err := copyFile(src, restored); err != nil {
 				fmt.Printf("  ⚠️  Wallpaper %d: copy failed: %v\n", e.Desktop, err)
@@ -120,9 +126,21 @@ func currentWallpaperPaths() ([]string, error) {
 	parts := strings.Split(raw, ", ")
 	var paths []string
 	for _, p := range parts {
-		paths = append(paths, strings.TrimSpace(p))
+		p = strings.TrimSpace(p)
+		if !isImagePath(p) {
+			// "missing value" is returned for the system default / dynamic
+			// wallpapers; there is no file to back up.
+			continue
+		}
+		paths = append(paths, p)
 	}
 	return paths, nil
+}
+
+// isImagePath reports whether a System Events picture value is a real file
+// path (as opposed to "missing value" or an empty string).
+func isImagePath(p string) bool {
+	return strings.HasPrefix(p, "/")
 }
 
 func copyFile(src, dst string) error {

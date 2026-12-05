@@ -99,6 +99,8 @@ func (i *Installer) InstallBrewPackages(brewfilePath string) error {
 		errTail []string
 	)
 
+	masGate := newMASSignInGate()
+
 	for _, it := range items {
 		bar.Describe(fmt.Sprintf("Homebrew · %s", truncate(it.Name, 32)))
 
@@ -108,7 +110,18 @@ func (i *Installer) InstallBrewPackages(brewfilePath string) error {
 			continue
 		}
 
+		if it.Type == "mas" && !masGate.allow() {
+			masGate.skip(it.Name)
+			bar.Add(1)
+			continue
+		}
+
 		out, err := i.installBrewItemWithRetry(it, env, 2)
+		if err != nil && it.Type == "mas" && masGate.recordFailure(out) {
+			masGate.skip(it.Name)
+			bar.Add(1)
+			continue
+		}
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("%s %s", it.Type, it.Name))
 			tail := lastNonEmptyLine(out)
@@ -126,6 +139,7 @@ func (i *Installer) InstallBrewPackages(brewfilePath string) error {
 	bar.Finish()
 
 	fmt.Printf("  ✓ %d installed, ⤳ %d already present, ✗ %d failed\n", ok, skipped, len(failed))
+	masGate.printWarning()
 	if len(failed) > 0 {
 		fmt.Println("  Failed entries:")
 		for _, line := range errTail {
@@ -380,6 +394,7 @@ func (i *Installer) InstallMASApps(masFilePath string) (int, error) {
 	bar := ui.NewProgressBar(len(lines), "App Store")
 
 	installed := 0
+	masGate := newMASSignInGate()
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -393,9 +408,24 @@ func (i *Installer) InstallMASApps(masFilePath string) (int, error) {
 			continue
 		}
 		appID := parts[0]
+		label := appID
+		if len(parts) > 1 {
+			label = strings.Join(parts[1:], " ")
+		}
+
+		if !masGate.allow() {
+			masGate.skip(label)
+			bar.Add(1)
+			continue
+		}
 
 		cmd := exec.Command("mas", "install", appID)
 		output, err := cmd.CombinedOutput()
+		if err != nil && masGate.recordFailure(string(output)) {
+			masGate.skip(label)
+			bar.Add(1)
+			continue
+		}
 		if err != nil {
 			if i.verbose {
 				fmt.Printf("    Failed to install app %s: %s\n", appID, string(output))
@@ -407,6 +437,10 @@ func (i *Installer) InstallMASApps(masFilePath string) (int, error) {
 	}
 
 	bar.Finish()
+	masGate.printWarning()
+	if len(masGate.skipped) > 0 {
+		return installed, fmt.Errorf("not signed in to the App Store; skipped %d app(s)", len(masGate.skipped))
+	}
 	return installed, nil
 }
 

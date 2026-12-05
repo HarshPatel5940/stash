@@ -31,6 +31,10 @@ func (ef *EnvFilesFinder) FindEnvFiles() ([]string, error) {
 				return nil
 			}
 
+			if info.IsDir() && path != searchPath && isNoiseDir(info.Name()) {
+				return filepath.SkipDir
+			}
+
 			if ef.shouldExclude(path) {
 				if info.IsDir() {
 					return filepath.SkipDir
@@ -64,6 +68,10 @@ func (ef *EnvFilesFinder) FindPemFiles() ([]string, error) {
 		err := filepath.Walk(searchPath, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return nil
+			}
+
+			if info.IsDir() && path != searchPath && isNoiseDir(info.Name()) {
+				return filepath.SkipDir
 			}
 
 			if ef.shouldExclude(path) {
@@ -104,6 +112,18 @@ func (ef *EnvFilesFinder) shouldExclude(path string) bool {
 		}
 	}
 	return false
+}
+
+// isNoiseDir reports directories that never hold user secrets worth backing
+// up: dependency trees, Python virtualenvs and framework build output (for
+// example Next.js .next, .next-prod/standalone, which copies .env files).
+// These are skipped regardless of the user's exclude patterns.
+func isNoiseDir(name string) bool {
+	switch name {
+	case "node_modules", ".venv", "venv", "site-packages", "__pycache__", ".tox", ".git":
+		return true
+	}
+	return name == ".next" || strings.HasPrefix(name, ".next-")
 }
 
 func isEnvFile(name string) bool {

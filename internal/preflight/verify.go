@@ -31,6 +31,7 @@ type VerifyResult struct {
 	HasGitRepos       bool     `json:"has_git_repos"`
 	HasDevConfigs     bool     `json:"has_dev_configs"`
 	HasAppUsage       bool     `json:"has_app_usage"`
+	HasGitWIP         bool     `json:"has_git_wip"`
 	Errors            []string `json:"errors,omitempty"`
 }
 
@@ -134,6 +135,9 @@ func VerifyBackup(backupPath, keyPath, passphrase, escrowPath string) (*VerifyRe
 	res.HasDevConfigs = err == nil
 	_, err = os.Stat(filepath.Join(extractDir, "packages", "app-usage.json"))
 	res.HasAppUsage = err == nil
+	if info, err := os.Stat(filepath.Join(extractDir, "git-wip")); err == nil && info.IsDir() {
+		res.HasGitWIP = true
+	}
 
 	return res, nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
 	"github.com/harshpatel5940/stash/internal/debuglog"
+	"github.com/harshpatel5940/stash/internal/drive"
 	"github.com/harshpatel5940/stash/internal/gittracker"
 	"github.com/harshpatel5940/stash/internal/preflight"
 	"github.com/harshpatel5940/stash/internal/ui"
@@ -113,11 +114,14 @@ func runPreflight(cmd *cobra.Command, args []string) error {
 	latestBackup, latestSize, latestAge := findLatestBackupInfo(cfg.BackupDir)
 	hasFreshBackup := latestBackup != "" && latestAge < 24*time.Hour
 	verifiedOK := false
+	var verifyRes *preflight.VerifyResult
 	if latestBackup != "" && !preflightSkipVerify && hasKey {
 		if res, err := preflight.VerifyBackup(latestBackup, cfg.EncryptionKey, "", escrowPath); err == nil && res.OK() {
 			verifiedOK = true
+			verifyRes = res
 		}
 	}
+	driveMatched, driveStale := latestBackupOnDrives(latestBackup, latestSize, drive.FindMountedDrives(cfg.Drives, ""))
 
 	hasOffDevice := (cfg.Cloud != nil && cfg.Cloud.Enabled) || len(cfg.Drives) > 0
 	spinner.Stop()
@@ -147,6 +151,15 @@ func runPreflight(cmd *cobra.Command, args []string) error {
 		score += 20
 	} else if latestBackup != "" {
 		blockers = append(blockers, "Latest backup failed integrity verification (run 'stash verify')")
+	}
+	if verifyRes != nil && !verifyRes.HasBrewfile {
+		blockers = append(blockers, "Latest backup has no Brewfile: Homebrew apps would not be reinstalled")
+	}
+	if verifyRes != nil && len(dirtyRepos) > 0 && !verifyRes.HasGitWIP {
+		blockers = append(blockers, "Latest backup has no git-wip vault for your uncommitted work (run 'stash backup --vault-wip')")
+	}
+	for _, name := range driveStale {
+		blockers = append(blockers, fmt.Sprintf("Drive %s does not have the latest backup (run 'stash drive sync')", name))
 	}
 	if len(dirtyRepos) == 0 {
 		score += 20
@@ -244,6 +257,15 @@ func runPreflight(cmd *cobra.Command, args []string) error {
 	} else {
 		ui.PrintError("No backups found in %s", cfg.BackupDir)
 	}
+	if verifyRes != nil {
+		ui.PrintDim("  Contains Brewfile: %v  |  git-wip vault: %v", verifyRes.HasBrewfile, verifyRes.HasGitWIP)
+	}
+	for _, name := range driveMatched {
+		ui.PrintSuccess("Drive %s has a matching copy of the latest backup", name)
+	}
+	for _, name := range driveStale {
+		ui.PrintWarning("Drive %s is missing the latest backup or its copy differs in size", name)
+	}
 
 	// Manual Checklist
 	fmt.Println()
@@ -337,6 +359,32 @@ func findLatestBackupInfo(backupDir string) (string, int64, time.Duration) {
 		return "", 0, 0
 	}
 	return latestPath, latestSize, time.Since(latestMod)
+}
+
+// latestBackupOnDrives compares the latest local backup with the copies on
+// mounted registered drives (same file name and size).
+func latestBackupOnDrives(latestBackup string, latestSize int64, mounted []drive.MountedDrive) (matched, stale []string) {
+	if latestBackup == "" {
+		return nil, nil
+	}
+	name := filepath.Base(latestBackup)
+	for _, m := range mounted {
+		subdir := strings.TrimSpace(m.Config.Subdir)
+		if subdir == "" {
+			subdir = drive.DefaultSubdir
+		}
+		label := m.Config.Name
+		if label == "" {
+			label = m.MountPath
+		}
+		info, err := os.Stat(filepath.Join(m.MountPath, subdir, name))
+		if err == nil && info.Size() == latestSize {
+			matched = append(matched, label)
+		} else {
+			stale = append(stale, label)
+		}
+	}
+	return matched, stale
 }
 
 func renderScoreBar(score int) string {

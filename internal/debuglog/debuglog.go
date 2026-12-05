@@ -34,6 +34,8 @@ var redactionPatterns = []struct {
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}`), "[REDACTED_API_KEY]"},
 	{regexp.MustCompile(`(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+`), "Bearer [REDACTED]"},
 	{regexp.MustCompile(`(?i)(password|passphrase|secret|token|api_key|apikey)(\s*[:=]\s*)(\S+)`), "${1}${2}[REDACTED]"},
+	// "--passphrase hunter2" as it appears in logged argv slices.
+	{regexp.MustCompile(`(?i)(--(?:password|passphrase|secret|token)\s+)([^\s\]]+)`), "${1}[REDACTED]"},
 }
 
 // Redact removes sensitive credentials, keys, and tokens from log text so debug
@@ -44,6 +46,27 @@ func Redact(s string) string {
 		out = p.re.ReplaceAllString(out, p.repl)
 	}
 	return out
+}
+
+// RedactArgs redacts each argument and, for sensitive flags given as
+// separate words ("--passphrase", "secret"), the value that follows.
+func RedactArgs(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = Redact(a)
+		if i > 0 && isSensitiveFlag(args[i-1]) {
+			out[i] = "[REDACTED]"
+		}
+	}
+	return out
+}
+
+func isSensitiveFlag(a string) bool {
+	switch strings.ToLower(a) {
+	case "--passphrase", "--password", "--secret", "--token":
+		return true
+	}
+	return false
 }
 
 // DefaultLogDir returns ~/.stash/logs.
@@ -110,10 +133,7 @@ func writeHeaderLocked(version, command string, args []string) {
 	if logFile == nil {
 		return
 	}
-	sanitizedArgs := make([]string, len(args))
-	for i, a := range args {
-		sanitizedArgs[i] = Redact(a)
-	}
+	sanitizedArgs := RedactArgs(args)
 	macVer := detectOSVersion()
 
 	fmt.Fprintf(logFile, "============================================================\n")

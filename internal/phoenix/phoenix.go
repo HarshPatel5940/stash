@@ -173,7 +173,7 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 					}
 				}
 
-				cmd := exec.Command("git", "clone", repo.RemoteURL, dest)
+				cmd := exec.Command("git", "clone", "--", repo.RemoteURL, dest)
 				if out, err := cmd.CombinedOutput(); err != nil {
 					if overlayTmp != "" && !dirExists(dest) {
 						_ = os.Rename(overlayTmp, dest)

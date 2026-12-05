@@ -37,3 +37,21 @@ func TestClassifyAndMatchCask(t *testing.T) {
 		t.Fatalf("Save/Load mismatch: err=%v len=%d", err, len(loaded))
 	}
 }
+
+func TestLoadWithoutSignalReturnsNil(t *testing.T) {
+	apps := []AppUsage{
+		{Name: "A", NormalizedName: "a", Tier: TierUnused, DaysSinceUsed: -1},
+		{Name: "B", NormalizedName: "b", Tier: TierUnused, DaysSinceUsed: -1},
+	}
+	p := filepath.Join(t.TempDir(), "app-usage.json")
+	if err := Save(p, apps); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded != nil {
+		t.Fatalf("expected nil usage when no app has a last-used date, got %d entries", len(loaded))
+	}
+}

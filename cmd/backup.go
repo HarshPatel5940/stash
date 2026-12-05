@@ -629,6 +629,7 @@ func backupEnvFiles(tempDir string, meta *metadata.Metadata, arch *archiver.Arch
 
 	count := 0
 	skipped := 0
+	usedNames := make(map[string]bool)
 	for _, file := range envFiles {
 		// Skip unchanged files in incremental mode
 		if !shouldBackupFile(incrMgr, doIncremental, file) {
@@ -641,7 +642,7 @@ func backupEnvFiles(tempDir string, meta *metadata.Metadata, arch *archiver.Arch
 
 		relPath := strings.TrimPrefix(file, filepath.Dir(cfg.SearchPaths[0]))
 		relPath = strings.TrimPrefix(relPath, "/")
-		safeName := strings.ReplaceAll(relPath, "/", "-")
+		safeName := uniqueFlatName(usedNames, strings.ReplaceAll(relPath, "/", "-"))
 
 		destPath := filepath.Join(tempDir, "env-files", safeName)
 
@@ -676,6 +677,18 @@ func backupEnvFiles(tempDir string, meta *metadata.Metadata, arch *archiver.Arch
 	return nil
 }
 
+// uniqueFlatName returns name, or name with a numeric suffix when an earlier
+// file already flattened to the same name (a/b-c/.env and a-b/c/.env both
+// become a-b-c-.env), so one file never overwrites another in the archive.
+func uniqueFlatName(used map[string]bool, name string) string {
+	candidate := name
+	for i := 2; used[candidate]; i++ {
+		candidate = fmt.Sprintf("%s~%d", name, i)
+	}
+	used[candidate] = true
+	return candidate
+}
+
 func backupPemFiles(tempDir string, meta *metadata.Metadata, arch *archiver.Archiver, cfg *config.Config, incrMgr *incremental.Manager, doIncremental bool) error {
 	envFinder := finder.NewEnvFilesFinder(cfg.SearchPaths, cfg.Exclude)
 	pemFiles, err := envFinder.FindPemFiles()
@@ -685,6 +698,7 @@ func backupPemFiles(tempDir string, meta *metadata.Metadata, arch *archiver.Arch
 
 	count := 0
 	skipped := 0
+	usedNames := make(map[string]bool)
 	for _, file := range pemFiles {
 		// Skip unchanged files in incremental mode
 		if !shouldBackupFile(incrMgr, doIncremental, file) {
@@ -697,7 +711,7 @@ func backupPemFiles(tempDir string, meta *metadata.Metadata, arch *archiver.Arch
 
 		relPath := strings.TrimPrefix(file, filepath.Dir(cfg.SearchPaths[0]))
 		relPath = strings.TrimPrefix(relPath, "/")
-		safeName := strings.ReplaceAll(relPath, "/", "-")
+		safeName := uniqueFlatName(usedNames, strings.ReplaceAll(relPath, "/", "-"))
 
 		destPath := filepath.Join(tempDir, "pem-files", safeName)
 

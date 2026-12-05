@@ -104,3 +104,14 @@ func TestInitWriteCloseAndList(t *testing.T) {
 		t.Fatalf("unexpected logs list: %+v", logs)
 	}
 }
+
+func TestRedactPassphraseFlag(t *testing.T) {
+	got := RedactArgs([]string{"restore", "1", "--passphrase", "hunter2", "-v"})
+	if got[3] != "[REDACTED]" || got[4] != "-v" {
+		t.Fatalf("RedactArgs = %v", got)
+	}
+	msg := Redact("args=[restore 1 --passphrase hunter2 -v]")
+	if strings.Contains(msg, "hunter2") {
+		t.Fatalf("passphrase leaked: %s", msg)
+	}
+}

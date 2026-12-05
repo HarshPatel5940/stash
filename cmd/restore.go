@@ -128,7 +128,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 
 	var archivePath string
 	escrowPath := crypto.FindEscrowNearby(backupFile, cfg.BackupDir)
-	activePassphrase := restorePassphrase
+	activePassphrase := passphraseOrEnv(restorePassphrase)
 
 	if restoreNoDecrypt {
 		archivePath = backupFile
@@ -397,7 +397,9 @@ func runRestore(cmd *cobra.Command, args []string) error {
 					continue
 				}
 
-				_ = os.Chmod(destPath, fileInfo.Mode)
+				if fileInfo.Mode != 0 {
+					_ = os.Chmod(destPath, fileInfo.Mode)
+				}
 			}
 
 			ui.PrintVerbose("Restored: %s", fileInfo.OriginalPath)
@@ -485,9 +487,12 @@ func runRestore(cmd *cobra.Command, args []string) error {
 			selectedItems, err := tui.BrewPackagePickerForm(tuiItems)
 			if err != nil {
 				ui.PrintWarning("Package selection failed: %v", err)
-			} else if len(selectedItems) == 0 {
-				ui.PrintInfo("No packages selected, skipping Homebrew installation")
-			} else {
+				restoreWarnings = append(restoreWarnings, fmt.Sprintf("Homebrew package selection failed, nothing installed: %v", err))
+			} else if len(selectedItems) == 0 || countBrewApps(rawLinesOf(selectedItems)) == 0 {
+				ui.PrintWarning(noBrewAppsSelectedMsg)
+				restoreWarnings = append(restoreWarnings, noBrewAppsSelectedMsg)
+			}
+			if err == nil && len(selectedItems) > 0 {
 				// Create filtered Brewfile with selected packages
 				var filteredItems []packager.BrewfileItem
 				for _, tuiItem := range selectedItems {
@@ -511,6 +516,11 @@ func runRestore(cmd *cobra.Command, args []string) error {
 							restoreWarnings = append(restoreWarnings, fmt.Sprintf("Homebrew: %v", err))
 						}
 					}
+					if parsed, err := packager.ParseBrewfile(tempBrewfile); err == nil {
+						if w := reportMissingBrewItems(parsed); w != "" {
+							restoreWarnings = append(restoreWarnings, w)
+						}
+					}
 				}
 			}
 		} else {
@@ -523,6 +533,9 @@ func runRestore(cmd *cobra.Command, args []string) error {
 				} else {
 					restoreWarnings = append(restoreWarnings, fmt.Sprintf("Homebrew: %v", err))
 				}
+			}
+			if w := reportMissingBrewItems(items); w != "" {
+				restoreWarnings = append(restoreWarnings, w)
 			}
 		}
 	}
@@ -793,6 +806,17 @@ func promptRestoreOptions(hasBrewfile, hasMAS, hasVSCode, hasNPM, hasMacOSDefaul
 	return options, nil
 }
 
+// passphraseEnv lets callers such as the dashboard hand over the recovery
+// passphrase without putting it on the command line.
+const passphraseEnv = "STASH_PASSPHRASE"
+
+func passphraseOrEnv(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return os.Getenv(passphraseEnv)
+}
+
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
@@ -817,4 +841,12 @@ func wrapDecryptError(err error, backupRef, keyPath string) error {
 		return fmt.Errorf("failed to decrypt %s with key %s\nThis backup was encrypted with a different key.\nRestore the original key from your password manager and retry:\n  stash restore %s -k /path/to/original.stash.key", backupRef, keyPath, backupRef)
 	}
 	return fmt.Errorf("failed to decrypt: %w", err)
+}
+
+func rawLinesOf(items []tui.BrewPackageItem) []string {
+	lines := make([]string, 0, len(items))
+	for _, it := range items {
+		lines = append(lines, it.RawLine)
+	}
+	return lines
 }

@@ -85,6 +85,12 @@ func TestGenerateLaunchAgentPlist(t *testing.T) {
 	}
 }
 
+func TestMain(m *testing.M) {
+	// Keep prune tests hermetic: never read the real ~/.stash-registry.json.
+	loadIncrementalBases = func() map[string]string { return nil }
+	os.Exit(m.Run())
+}
+
 func TestPruneDriveBackupsKeepsNewest(t *testing.T) {
 	dir := t.TempDir()
 	for _, n := range []string{
@@ -126,5 +132,32 @@ func TestPruneBackupsCollapsesSameDay(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
 			t.Fatalf("%s should survive", n)
 		}
+	}
+}
+
+func TestPruneBackupsKeepsIncrementalBase(t *testing.T) {
+	orig := loadIncrementalBases
+	defer func() { loadIncrementalBases = orig }()
+	loadIncrementalBases = func() map[string]string {
+		return map[string]string{
+			"backup-2026-12-05-150000": "backup-2026-12-05-120000",
+			"backup-2026-12-05-120000": "backup-2026-12-05-090000",
+		}
+	}
+
+	dir := t.TempDir()
+	for _, n := range []string{
+		"backup-2026-12-05-090000.tar.gz.age", // full
+		"backup-2026-12-05-120000.tar.gz.age", // incremental on 09:00
+		"backup-2026-12-05-150000.tar.gz.age", // incremental on 12:00
+		"backup-2026-12-04-090000.tar.gz.age",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted := PruneBackups(dir, 5)
+	if len(deleted) != 0 {
+		t.Fatalf("bases of the kept incremental must survive, deleted %v", deleted)
 	}
 }

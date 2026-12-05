@@ -317,6 +317,10 @@ func (s *Server) handleInteractiveRestore(w http.ResponseWriter, r *http.Request
 	if target == "" {
 		target = "1"
 	}
+	if isFlagLike(target) {
+		writeJSONError(w, http.StatusBadRequest, "invalid backup value")
+		return
+	}
 
 	rnd := make([]byte, 8)
 	_, _ = rand.Read(rnd)
@@ -332,14 +336,17 @@ func (s *Server) handleInteractiveRestore(w http.ResponseWriter, r *http.Request
 		title = fmt.Sprintf("Interactive Restore Preview (%s)", target)
 		args = append(args, "--dry-run")
 	}
+	var env []string
 	if req.Passphrase != "" {
-		args = append(args, "--passphrase", req.Passphrase)
+		// Passed via the environment, not argv, so it never shows up in ps
+		// output or in the debug log's command-line header.
+		env = append(env, passphraseEnv+"="+req.Passphrase)
 	}
 	if req.Debug || s.opts.DebugMode {
 		args = append(args, "--debug")
 	}
 
-	job, err := s.startJob(title, args)
+	job, err := s.startJob(title, args, env...)
 	if err != nil {
 		_ = os.Remove(planFile)
 		writeJSONError(w, http.StatusInternalServerError, err.Error())

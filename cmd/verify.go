@@ -61,7 +61,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 	spinner.Start()
 
 	debuglog.Infof("verify", "verifying backup=%s key=%s escrow=%s", resolved.Path, keyPath, escrowPath)
-	res, err := preflight.VerifyBackup(resolved.Path, keyPath, verifyPassphrase, escrowPath)
+	res, err := preflight.VerifyBackup(resolved.Path, keyPath, passphraseOrEnv(verifyPassphrase), escrowPath)
 	if err != nil {
 		spinner.Fail()
 		debuglog.Errorf("verify", "verify failed: %v", err)

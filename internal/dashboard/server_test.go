@@ -198,3 +198,20 @@ func TestStateCacheAndBackupInspectEndpoint(t *testing.T) {
 		t.Fatalf("expected 2 brew items, got %+v", inspectResp.BrewItems)
 	}
 }
+
+func TestRunJobRejectsFlagLikeBackup(t *testing.T) {
+	srv, err := NewServer(Options{Version: "2.0.0", StashBin: "/nonexistent/stash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/run", "/api/restore/interactive"} {
+		body := bytes.NewBufferString(`{"action":"verify","backup":"--plan-file=/tmp/x"}`)
+		req := httptest.NewRequest(http.MethodPost, path, body)
+		req.Header.Set("X-Stash-Token", srv.Token())
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400 for flag-like backup, got %d", path, rec.Code)
+		}
+	}
+}

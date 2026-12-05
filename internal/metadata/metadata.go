@@ -120,6 +120,9 @@ func (m *Metadata) SetPackageCount(packageType string, count int) {
 }
 
 func (m *Metadata) Save(path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -158,6 +161,9 @@ func calculateChecksum(path string) (string, error) {
 }
 
 func (m *Metadata) Summary() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	fileCount := 0
 	dirCount := 0
 
@@ -262,6 +268,9 @@ func (m *Metadata) SetTotalDuration(duration time.Duration) {
 
 // GetLargestFiles returns the N largest files in the backup
 func (m *Metadata) GetLargestFiles(n int) []FileInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	files := make([]FileInfo, len(m.Files))
 	copy(files, m.Files)
 
@@ -278,6 +287,9 @@ func (m *Metadata) GetLargestFiles(n int) []FileInfo {
 
 // GetCompressionRatio returns the compression ratio as a percentage
 func (m *Metadata) GetCompressionRatio() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	if m.BackupSize == 0 {
 		return 0
 	}
@@ -286,6 +298,9 @@ func (m *Metadata) GetCompressionRatio() float64 {
 
 // GetFileCount returns total number of non-directory files
 func (m *Metadata) GetFileCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	count := 0
 	for _, f := range m.Files {
 		if !f.IsDir {
@@ -297,6 +312,9 @@ func (m *Metadata) GetFileCount() int {
 
 // GetCategoryStats returns statistics organized by category
 func (m *Metadata) GetCategoryStats() map[string]map[string]interface{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	stats := make(map[string]map[string]interface{})
 
 	for name, cat := range m.Categories {

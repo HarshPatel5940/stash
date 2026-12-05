@@ -117,7 +117,7 @@ func (a *Archiver) Extract(archivePath, destDir string) error {
 			continue
 		}
 
-		if !strings.HasPrefix(cleanTarget, cleanDest) {
+		if cleanTarget != cleanDest && !strings.HasPrefix(cleanTarget, cleanDest+string(os.PathSeparator)) {
 			return fmt.Errorf("illegal file path in archive: %s", header.Name)
 		}
 
@@ -134,7 +134,14 @@ func (a *Archiver) Extract(archivePath, destDir string) error {
 				return fmt.Errorf("failed to create parent directory: %w", err)
 			}
 
-			outFile, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR, os.FileMode(header.Mode))
+			// Incremental chains extract several archives into the same
+			// directory: replace any earlier copy instead of writing over it
+			// in place, which would leave stale trailing bytes when the newer
+			// file is shorter and fail on read-only files (e.g. 0400 SSH keys).
+			if fi, err := os.Lstat(target); err == nil && !fi.IsDir() {
+				_ = os.Remove(target)
+			}
+			outFile, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
 			if err != nil {
 				return fmt.Errorf("failed to create file: %w", err)
 			}
@@ -143,7 +150,9 @@ func (a *Archiver) Extract(archivePath, destDir string) error {
 				outFile.Close()
 				return fmt.Errorf("failed to write file content: %w", err)
 			}
-			outFile.Close()
+			if err := outFile.Close(); err != nil {
+				return fmt.Errorf("failed to write file content: %w", err)
+			}
 
 		default:
 

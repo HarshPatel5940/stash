@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -248,7 +249,11 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *Server) startJob(title string, args []string) (*Job, error) {
+// passphraseEnv is read by `stash restore`/`phoenix`/`verify` when no
+// --passphrase flag is given.
+const passphraseEnv = "STASH_PASSPHRASE"
+
+func (s *Server) startJob(title string, args []string, extraEnv ...string) (*Job, error) {
 	if s.opts.StashBin == "" {
 		return nil, fmt.Errorf("stash executable path unavailable")
 	}
@@ -272,6 +277,7 @@ func (s *Server) startJob(title string, args []string) (*Job, error) {
 	go func() {
 		cmd := exec.Command(s.opts.StashBin, args...)
 		cmd.Env = append(os.Environ(), "CLICOLOR=0", "NO_COLOR=1")
+		cmd.Env = append(cmd.Env, extraEnv...)
 
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
@@ -290,16 +296,22 @@ func (s *Server) startJob(title string, args []string) (*Job, error) {
 		}
 
 		var wg sync.WaitGroup
-		streamPipe := func(pipe *bufio.Scanner) {
+		streamPipe := func(r io.Reader) {
 			defer wg.Done()
-			for pipe.Scan() {
-				job.appendLine(debuglog.Redact(pipe.Text()))
+			sc := bufio.NewScanner(r)
+			// Allow long lines (brew/git output) instead of stopping at 64 KiB.
+			sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+			for sc.Scan() {
+				job.appendLine(debuglog.Redact(sc.Text()))
 			}
+			// If scanning stopped early, keep draining so the child never
+			// blocks on a full pipe and the job can finish.
+			_, _ = io.Copy(io.Discard, r)
 		}
 
 		wg.Add(2)
-		go streamPipe(bufio.NewScanner(stdout))
-		go streamPipe(bufio.NewScanner(stderr))
+		go streamPipe(stdout)
+		go streamPipe(stderr)
 		wg.Wait()
 
 		if err := cmd.Wait(); err != nil {

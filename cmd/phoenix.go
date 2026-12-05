@@ -174,6 +174,7 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 	// PHASE 2: Fast CLI Dev Stack & Parallel Repo + .env + WIP Re-Hydration
 	// =========================================================================
 	var guiBrewItems []packager.BrewfileItem
+	var intendedBrew []packager.BrewfileItem
 	brewfilePath := filepath.Join(packagesDir, "Brewfile")
 	if fileExists(brewfilePath) {
 		if allItems, err := packager.ParseBrewfile(brewfilePath); err == nil {
@@ -187,7 +188,10 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 						ui.PrintInfo("DRY RUN: Would install %d CLI Brewfile entries (taps & formulae)", len(cliItems))
 					} else {
 						cliBrewfile := filepath.Join(tempDir, "Brewfile.cli")
-						if err := packager.CreateFilteredBrewfile(cliItems, cliBrewfile); err == nil {
+						if err := packager.CreateFilteredBrewfile(cliItems, cliBrewfile); err != nil {
+							warnings = append(warnings, fmt.Sprintf("CLI Homebrew: %v", err))
+						} else {
+							intendedBrew = append(intendedBrew, cliItems...)
 							installer := packager.NewInstaller(restoreVerbose)
 							if err := installer.InstallBrewPackages(cliBrewfile); err != nil {
 								warnings = append(warnings, fmt.Sprintf("CLI Homebrew: %v", err))
@@ -245,7 +249,10 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 		} else {
 			selectedGUI := selectGUIAppsForPhoenix(guiBrewItems, appUsage, useNoTUI, dryRun, pruneUnused)
 			prunedCount := len(guiBrewItems) - len(selectedGUI)
-			if prunedCount > 0 {
+			if len(selectedGUI) == 0 {
+				ui.PrintWarning(noBrewAppsSelectedMsg)
+				warnings = append(warnings, noBrewAppsSelectedMsg)
+			} else if prunedCount > 0 {
 				ui.PrintInfo("Spring Cleaning pruned %d stale/unselected app(s) — coming back lighter!", prunedCount)
 			}
 			if len(selectedGUI) > 0 {
@@ -253,7 +260,10 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 					ui.PrintInfo("DRY RUN: Would install %d GUI app(s)/cask(s)", len(selectedGUI))
 				} else {
 					guiBrewfile := filepath.Join(tempDir, "Brewfile.gui")
-					if err := packager.CreateFilteredBrewfile(selectedGUI, guiBrewfile); err == nil {
+					if err := packager.CreateFilteredBrewfile(selectedGUI, guiBrewfile); err != nil {
+						warnings = append(warnings, fmt.Sprintf("GUI Homebrew: %v", err))
+					} else {
+						intendedBrew = append(intendedBrew, selectedGUI...)
 						installer := packager.NewInstaller(restoreVerbose)
 						if err := installer.InstallBrewPackages(guiBrewfile); err != nil {
 							warnings = append(warnings, fmt.Sprintf("GUI Homebrew: %v", err))
@@ -267,6 +277,12 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 					}
 				}
 			}
+		}
+	}
+
+	if !dryRun {
+		if w := reportMissingBrewItems(intendedBrew); w != "" {
+			warnings = append(warnings, w)
 		}
 	}
 
@@ -537,6 +553,10 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 
 	// 4. Selected Homebrew Entries
 	installer := packager.NewInstaller(restoreVerbose)
+	if countBrewApps(plan.SelectedBrewLines) == 0 && brewfileHasApps(filepath.Join(packagesDir, "Brewfile")) {
+		ui.PrintWarning(noBrewAppsSelectedMsg)
+		warnings = append(warnings, noBrewAppsSelectedMsg)
+	}
 	if plan.InstallHomebrew && len(plan.SelectedBrewLines) > 0 {
 		var items []packager.BrewfileItem
 		for _, raw := range plan.SelectedBrewLines {
@@ -546,20 +566,25 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 			}
 		}
 		filteredPath := filepath.Join(tempDir, "Brewfile.interactive")
-		if err := packager.CreateFilteredBrewfile(items, filteredPath); err == nil {
-			if parsed, err := packager.ParseBrewfile(filteredPath); err == nil {
-				if dryRun {
-					ui.PrintInfo("DRY RUN: Would install %d selected Homebrew item(s):", len(parsed))
-					for _, it := range parsed {
-						fmt.Printf("  [BREW] %s %s\n", it.Type, it.Name)
-					}
-				} else {
-					if err := installer.InstallBrewPackages(filteredPath); err != nil {
-						warnings = append(warnings, fmt.Sprintf("Homebrew: %v", err))
-					}
-					if p := filepath.Join(extractDir, "dock", "dock.json"); plan.RestoreMacOSDefaults && fileExists(p) {
-						_ = dockprefs.NewManager("").Restore(p)
-					}
+		if err := packager.CreateFilteredBrewfile(items, filteredPath); err != nil {
+			warnings = append(warnings, fmt.Sprintf("Homebrew: %v", err))
+		} else if parsed, err := packager.ParseBrewfile(filteredPath); err != nil {
+			warnings = append(warnings, fmt.Sprintf("Homebrew: %v", err))
+		} else if dryRun {
+			ui.PrintInfo("DRY RUN: Would install %d selected Homebrew item(s):", len(parsed))
+			for _, it := range parsed {
+				fmt.Printf("  [BREW] %s %s\n", it.Type, it.Name)
+			}
+		} else {
+			if err := installer.InstallBrewPackages(filteredPath); err != nil {
+				warnings = append(warnings, fmt.Sprintf("Homebrew: %v", err))
+			}
+			if w := reportMissingBrewItems(parsed); w != "" {
+				warnings = append(warnings, w)
+			}
+			if p := filepath.Join(extractDir, "dock", "dock.json"); plan.RestoreMacOSDefaults && fileExists(p) {
+				if err := dockprefs.NewManager("").Restore(p); err != nil {
+					warnings = append(warnings, fmt.Sprintf("Dock (post-install): %v", err))
 				}
 			}
 		}
@@ -606,4 +631,53 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 		ui.PrintSuccess("Interactive restore finished cleanly!")
 	}
 	return nil
+}
+
+// noBrewAppsSelectedMsg is shown whenever a restore would install no Homebrew
+// formulae, casks or App Store apps even though the backup has some.
+const noBrewAppsSelectedMsg = "0 Homebrew apps selected, nothing will be installed"
+
+// countBrewApps counts selected Brewfile lines that install something (taps
+// alone install nothing).
+func countBrewApps(rawLines []string) int {
+	n := 0
+	for _, raw := range rawLines {
+		fields := strings.Fields(raw)
+		if len(fields) >= 2 && fields[0] != "tap" {
+			n++
+		}
+	}
+	return n
+}
+
+func brewfileHasApps(brewfilePath string) bool {
+	items, err := packager.ParseBrewfile(brewfilePath)
+	if err != nil {
+		return false
+	}
+	for _, it := range items {
+		if it.Type != "tap" {
+			return true
+		}
+	}
+	return false
+}
+
+// reportMissingBrewItems checks which intended Brewfile entries are still not
+// installed after the install step, prints them, and returns a warning line
+// (empty when everything is present).
+func reportMissingBrewItems(intended []packager.BrewfileItem) string {
+	if len(intended) == 0 {
+		return ""
+	}
+	missing := packager.FindMissingBrewfileItems(intended)
+	if len(missing) == 0 {
+		ui.PrintSuccess("All %d selected Homebrew entries are installed", len(intended))
+		return ""
+	}
+	ui.PrintWarning("%d of %d selected Homebrew entries are still missing:", len(missing), len(intended))
+	for _, it := range missing {
+		ui.PrintDim("  - %s %s", it.Type, it.Name)
+	}
+	return "Still missing after install: " + packager.FormatMissingItems(missing)
 }

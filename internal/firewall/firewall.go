@@ -46,13 +46,13 @@ func (m *Manager) BackupAll() error {
 		return fmt.Errorf("socketfilterfw not present (non-macOS?)")
 	}
 
+	allowBuiltin, allowDownloaded := parseAllowSigned(queryOutput("--getallowsigned"))
 	state := State{
-		GlobalEnabled:  queryBool("--getglobalstate", "enabled"),
-		StealthMode:    queryBool("--getstealthmode", "enabled"),
-		BlockAll:       queryBool("--getblockall", "enabled"),
-		AllowSigned:    queryBool("--getallowsigned", "enabled"),
-		AllowSignedApp: queryBool("--getallowsignedapp", "enabled"),
-		LoggingMode:    queryBool("--getloggingmode", "on"),
+		GlobalEnabled:  parseEnabled(queryOutput("--getglobalstate")),
+		StealthMode:    parseEnabled(queryOutput("--getstealthmode")),
+		BlockAll:       parseEnabled(queryOutput("--getblockall")),
+		AllowSigned:    allowBuiltin,
+		AllowSignedApp: allowDownloaded,
 		Apps:           listApps(),
 	}
 
@@ -81,33 +81,78 @@ func (m *Manager) Restore(backupFile string) error {
 	}
 
 	fmt.Println("  Restoring firewall state (sudo may prompt)...")
-	runSudo(sfwBin, onOff("--setglobalstate", state.GlobalEnabled))
-	runSudo(sfwBin, onOff("--setstealthmode", state.StealthMode))
-	runSudo(sfwBin, onOff("--setblockall", state.BlockAll))
-	runSudo(sfwBin, onOff("--setallowsigned", state.AllowSigned))
-	runSudo(sfwBin, onOff("--setallowsignedapp", state.AllowSignedApp))
-	runSudo(sfwBin, onOffLog("--setloggingmode", state.LoggingMode))
-
-	for _, app := range state.Apps {
-		if _, err := os.Stat(app.Path); err != nil {
-			continue // App not installed yet; skip silently.
-		}
-		runSudo(sfwBin, "--add", app.Path)
-		if !app.Allowed {
-			runSudo(sfwBin, "--block", app.Path)
-		} else {
-			runSudo(sfwBin, "--unblockapp", app.Path)
-		}
+	for _, args := range restoreCommands(state, pathExists) {
+		runSudo(args)
 	}
 	return nil
 }
 
-func queryBool(flag, truthy string) bool {
+func pathExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// restoreCommands builds the socketfilterfw argument lists (without the binary
+// name) needed to apply state. Flags must match the usage of current macOS
+// socketfilterfw: there is no logging-mode setter and blocking an app is
+// --blockapp, not --block. Apps whose path does not exist are skipped.
+func restoreCommands(state State, exists func(string) bool) [][]string {
+	cmds := [][]string{
+		onOff("--setglobalstate", state.GlobalEnabled),
+		onOff("--setstealthmode", state.StealthMode),
+		onOff("--setblockall", state.BlockAll),
+		onOff("--setallowsigned", state.AllowSigned),
+		onOff("--setallowsignedapp", state.AllowSignedApp),
+	}
+	for _, app := range state.Apps {
+		if app.Path == "" || !exists(app.Path) {
+			continue // App not installed yet; skip silently.
+		}
+		cmds = append(cmds, []string{"--add", app.Path})
+		if app.Allowed {
+			cmds = append(cmds, []string{"--unblockapp", app.Path})
+		} else {
+			cmds = append(cmds, []string{"--blockapp", app.Path})
+		}
+	}
+	return cmds
+}
+
+func queryOutput(flag string) string {
 	out, err := exec.Command(sfwBin, flag).Output()
 	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// parseEnabled interprets a socketfilterfw getter reply. Usage text (printed
+// for unknown flags) is never treated as enabled.
+func parseEnabled(out string) bool {
+	lower := strings.ToLower(strings.TrimSpace(out))
+	if lower == "" || strings.HasPrefix(lower, "usage:") {
 		return false
 	}
-	return strings.Contains(strings.ToLower(string(out)), truthy)
+	if strings.Contains(lower, "disabled") || strings.HasSuffix(lower, " off") {
+		return false
+	}
+	return strings.Contains(lower, "enabled") || strings.HasSuffix(lower, " on") ||
+		strings.Contains(lower, "state = 1")
+}
+
+// parseAllowSigned splits the two-line --getallowsigned reply into the
+// built-in and downloaded signed software settings.
+func parseAllowSigned(out string) (builtin, downloaded bool) {
+	for _, line := range strings.Split(strings.ToLower(out), "\n") {
+		on := strings.Contains(line, "enabled")
+		switch {
+		case strings.Contains(line, "built-in"):
+			builtin = on
+		case strings.Contains(line, "downloaded"):
+			downloaded = on
+		}
+	}
+	return builtin, downloaded
 }
 
 func listApps() []AppRule {
@@ -130,7 +175,7 @@ func listApps() []AppRule {
 			}
 			continue
 		}
-		if idx := strings.Index(trimmed, ":"); idx != -1 && strings.HasPrefix(trimmed, "" /* number prefix */) {
+		if idx := strings.Index(trimmed, ":"); idx != -1 {
 			path := strings.TrimSpace(trimmed[idx+1:])
 			if strings.HasPrefix(path, "/") {
 				current.Path = path
@@ -147,29 +192,14 @@ func onOff(flag string, enabled bool) []string {
 	return []string{flag, "off"}
 }
 
-func onOffLog(flag string, enabled bool) []string {
-	if enabled {
-		return []string{flag, "on"}
-	}
-	return []string{flag, "off"}
-}
-
-func runSudo(bin string, rest ...any) {
-	var args []string
-	args = append(args, bin)
-	for _, r := range rest {
-		switch v := r.(type) {
-		case string:
-			args = append(args, v)
-		case []string:
-			args = append(args, v...)
-		}
-	}
-	cmd := exec.Command("sudo", args...)
+func runSudo(args []string) {
+	cmd := exec.Command("sudo", append([]string{sfwBin}, args...)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	_ = cmd.Run()
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  Warning: socketfilterfw %s failed: %v\n", strings.Join(args, " "), err)
+	}
 }
 
 func parentDir(p string) string {

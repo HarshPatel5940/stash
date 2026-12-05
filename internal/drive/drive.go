@@ -20,6 +20,7 @@ import (
 
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
+	"github.com/harshpatel5940/stash/internal/incremental"
 )
 
 const (
@@ -315,29 +316,67 @@ func PruneBackups(dir string, keep int) []string {
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
 
-	var deleted []string
-	remove := func(n string) {
-		if os.Remove(filepath.Join(dir, n)) == nil {
-			deleted = append(deleted, n)
-		}
-	}
 	seenDay := map[string]bool{}
-	var kept []string
+	var kept, planned []string
 	for _, n := range names {
 		day := n[len("backup-") : len("backup-")+10]
 		if seenDay[day] {
-			remove(n)
+			planned = append(planned, n)
 			continue
 		}
 		seenDay[day] = true
 		kept = append(kept, n)
 	}
-	if keep > 0 {
-		for i := keep; i < len(kept); i++ {
-			remove(kept[i])
+	if keep > 0 && len(kept) > keep {
+		planned = append(planned, kept[keep:]...)
+		kept = kept[:keep]
+	}
+
+	// Never delete the base of a kept incremental backup: the incremental
+	// would become unrestorable.
+	protected := map[string]bool{}
+	if bases := loadIncrementalBases(); len(bases) > 0 {
+		for _, n := range kept {
+			seen := map[string]bool{}
+			for base := bases[backupStem(n)]; base != "" && !seen[base]; base = bases[base] {
+				seen[base] = true
+				protected[base] = true
+			}
+		}
+	}
+
+	var deleted []string
+	for _, n := range planned {
+		if protected[backupStem(n)] {
+			continue
+		}
+		if os.Remove(filepath.Join(dir, n)) == nil {
+			deleted = append(deleted, n)
 		}
 	}
 	return deleted
+}
+
+// backupStem strips the archive extension: backup-2026-01-02-150405.
+func backupStem(name string) string {
+	name = strings.TrimSuffix(name, ".age")
+	return strings.TrimSuffix(name, ".tar.gz")
+}
+
+// loadIncrementalBases maps backup name to its base backup name for every
+// incremental backup in the local registry. Overridable in tests.
+var loadIncrementalBases = func() map[string]string {
+	reg, err := incremental.LoadRegistry()
+	if err != nil || reg == nil {
+		return nil
+	}
+	bases := make(map[string]string, len(reg.Backups))
+	for name, e := range reg.Backups {
+		if e != nil && e.BaseBackup != "" {
+			bases[name] = e.BaseBackup
+		}
+	}
+	return bases
 }
 
 // StableBinary returns a path for the stash binary that will survive the
@@ -592,6 +631,11 @@ func copyFileAtomic(src, dst string, modTime time.Time) (int64, error) {
 		return 0, err
 	}
 	n, copyErr := io.Copy(out, in)
+	if copyErr == nil {
+		// Flush to the device before the rename: external drives are often
+		// unplugged right after a sync.
+		copyErr = out.Sync()
+	}
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = os.Remove(tmp)

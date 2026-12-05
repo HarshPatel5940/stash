@@ -546,7 +546,13 @@
 
   async function executeInteractiveRestore(dryRun) {
     if (!irState.backup) return toast("Inspect a backup first", "err");
-    if (!dryRun && !confirm(`Restore ${irState.selectedFiles.size} files, ${irState.selectedBrew.size} packages, and ${irState.selectedRepos.size} repos from ${irState.backup}?`)) {
+    const brewAppCount = irState.brew.filter((b) => b.type !== "tap" && irState.selectedBrew.has(b.raw_line)).length;
+    const hasBrewApps = irState.brew.some((b) => b.type !== "tap");
+    const brewWarning = hasBrewApps && brewAppCount === 0
+      ? "Warning: 0 Homebrew apps selected, nothing will be installed.\n\n"
+      : "";
+    if (brewWarning) toast("0 Homebrew apps selected, nothing will be installed", "err");
+    if (!dryRun && !confirm(`${brewWarning}Restore ${irState.selectedFiles.size} files, ${brewAppCount} Homebrew apps, and ${irState.selectedRepos.size} repos from ${irState.backup}?`)) {
       return;
     }
 
