@@ -97,11 +97,34 @@ func TestPruneDriveBackupsKeepsNewest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	deleted := pruneDriveBackups(dir, 2)
+	deleted := PruneBackups(dir, 2)
 	if len(deleted) != 1 || deleted[0] != "backup-2026-12-01-100000.tar.gz.age" {
 		t.Fatalf("unexpected deleted: %v", deleted)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "stash-key.age")); err != nil {
 		t.Fatal("escrow must survive prune")
+	}
+}
+
+func TestPruneBackupsCollapsesSameDay(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{
+		"backup-2026-12-04-090000.tar.gz.age",
+		"backup-2026-12-05-090000.tar.gz.age",
+		"backup-2026-12-05-120000.tar.gz.age",
+		"backup-2026-12-05-150000.tar.gz.age",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted := PruneBackups(dir, 5)
+	if len(deleted) != 2 {
+		t.Fatalf("want 2 same-day deletions, got %v", deleted)
+	}
+	for _, n := range []string{"backup-2026-12-04-090000.tar.gz.age", "backup-2026-12-05-150000.tar.gz.age"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Fatalf("%s should survive", n)
+		}
 	}
 }

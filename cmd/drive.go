@@ -132,6 +132,8 @@ func runDriveRegister(cmd *cobra.Command, args []string) error {
 		exe, _ := os.Executable()
 		if exe == "" {
 			exe = "stash"
+		} else {
+			exe = drive.StableBinary(exe)
 		}
 		if err := drive.InstallLaunchAgent(exe, "", true); err != nil {
 			ui.PrintWarning("Auto-sync LaunchAgent note: %v", err)
@@ -287,6 +289,12 @@ func runDriveSync(cmd *cobra.Command, args []string) error {
 		err := runBackup(cmd, nil)
 		backupIncremental = prevIncr
 		backupVaultWIP = prevVault
+		if err == nil && driveKeepCount(cfg) > 0 {
+			// One backup per day: later backups replace earlier ones from today.
+			if pruned := drive.PruneBackups(cfg.BackupDir, driveKeepCount(cfg)); len(pruned) > 0 {
+				debuglog.Infof("drive", "collapsed %d older local backup(s)", len(pruned))
+			}
+		}
 		if err != nil {
 			debuglog.Warnf("drive", "pre-sync backup failed: %v", err)
 			ui.PrintWarning("Pre-sync backup failed (will still mirror existing backups): %v", err)

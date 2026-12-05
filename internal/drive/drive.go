@@ -282,7 +282,7 @@ func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, 
 	}
 
 	if keep > 0 {
-		report.PrunedFiles = pruneDriveBackups(destDir, keep)
+		report.PrunedFiles = PruneBackups(destDir, keep)
 	}
 
 	if createRescueKit {
@@ -295,31 +295,77 @@ func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, 
 	return report, nil
 }
 
-// pruneDriveBackups deletes the oldest backup archives in destDir so only the
-// newest `keep` remain (mirrors local rotation; the drive never grows forever).
-// Only touches files named backup-*.tar.gz[.age]. Returns deleted names.
-func pruneDriveBackups(destDir string, keep int) []string {
-	entries, err := os.ReadDir(destDir)
+// PruneBackups trims a directory of backup archives: first keeps only the
+// newest archive per calendar day (the day's first backup is replaced by
+// later ones), then keeps only the newest `keep` days. Only touches files
+// named backup-YYYY-MM-DD-HHMMSS.tar.gz[.age]; never the escrow file.
+// Returns deleted names.
+func PruneBackups(dir string, keep int) []string {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	var names []string
 	for _, e := range entries {
 		n := e.Name()
-		if !e.IsDir() && strings.HasPrefix(n, "backup-") &&
+		if !e.IsDir() && len(n) >= len("backup-2006-01-02-") && strings.HasPrefix(n, "backup-") &&
 			(strings.HasSuffix(n, ".tar.gz.age") || strings.HasSuffix(n, ".tar.gz")) {
 			names = append(names, n)
 		}
 	}
-	// Names embed a sortable timestamp: backup-YYYY-MM-DD-HHMMSS.*
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+
 	var deleted []string
-	for i := keep; i < len(names); i++ {
-		if os.Remove(filepath.Join(destDir, names[i])) == nil {
-			deleted = append(deleted, names[i])
+	remove := func(n string) {
+		if os.Remove(filepath.Join(dir, n)) == nil {
+			deleted = append(deleted, n)
+		}
+	}
+	seenDay := map[string]bool{}
+	var kept []string
+	for _, n := range names {
+		day := n[len("backup-") : len("backup-")+10]
+		if seenDay[day] {
+			remove(n)
+			continue
+		}
+		seenDay[day] = true
+		kept = append(kept, n)
+	}
+	if keep > 0 {
+		for i := keep; i < len(kept); i++ {
+			remove(kept[i])
 		}
 	}
 	return deleted
+}
+
+// StableBinary returns a path for the stash binary that will survive the
+// user tidying Downloads: binaries already in a package-managed or user bin
+// dir are used as-is, anything else is copied to ~/.stash/bin/stash.
+func StableBinary(exe string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || exe == "" {
+		return exe
+	}
+	for _, prefix := range []string{"/opt/homebrew/", "/usr/local/", filepath.Join(home, "go", "bin"), filepath.Join(home, ".stash", "bin")} {
+		if strings.HasPrefix(exe, prefix) {
+			return exe
+		}
+	}
+	dst := filepath.Join(home, ".stash", "bin", "stash")
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return exe
+	}
+	info, err := os.Stat(exe)
+	if err != nil {
+		return exe
+	}
+	if _, err := copyFileAtomic(exe, dst, info.ModTime()); err != nil {
+		return exe
+	}
+	_ = os.Chmod(dst, 0755)
+	return dst
 }
 
 // WriteRescueKit places a portable stash binary, a double-clickable
