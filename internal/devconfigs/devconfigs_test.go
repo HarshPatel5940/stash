@@ -11,14 +11,14 @@ func TestCollectAllCapturesModernDevConfigs(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "dev-configs")
 
 	files := map[string]string{
-		".claude/settings.json":                         `{"theme":"dark"}`,
-		".claude/CLAUDE.md":                             "# instructions",
-		".cursor/mcp.json":                              `{"mcpServers":{}}`,
-		".config/ghostty/config":                        "font-size = 14\n",
-		".aerospace.toml":                               "start-at-login = true\n",
-		".tool-versions":                                "nodejs 22.0.0\n",
-		"Library/LaunchAgents/com.user.myjob.plist":     "<plist></plist>",
-		"Library/LaunchAgents/com.apple.ignored.plist":  "<plist></plist>",
+		".claude/settings.json":                        `{"theme":"dark"}`,
+		".claude/CLAUDE.md":                            "# instructions",
+		".cursor/mcp.json":                             `{"mcpServers":{}}`,
+		".config/ghostty/config":                       "font-size = 14\n",
+		".aerospace.toml":                              "start-at-login = true\n",
+		".tool-versions":                               "nodejs 22.0.0\n",
+		"Library/LaunchAgents/com.user.myjob.plist":    "<plist></plist>",
+		"Library/LaunchAgents/com.apple.ignored.plist": "<plist></plist>",
 	}
 	for rel, content := range files {
 		full := filepath.Join(home, rel)
@@ -70,22 +70,22 @@ func TestCollectClaudeProjectMemoriesAndWorkspaceAIContext(t *testing.T) {
 
 	files := map[string]string{
 		// Global Claude state + skills
-		".claude.json":                                                              `{"mcpServers":{"demo":{}}}`,
-		".agents/skills/caveman/SKILL.md":                                           "# caveman skill",
-		".gemini/skills/custom/SKILL.md":                                            "# gemini skill",
+		".claude.json":                    `{"mcpServers":{"demo":{}}}`,
+		".agents/skills/caveman/SKILL.md": "# caveman skill",
+		".gemini/skills/custom/SKILL.md":  "# gemini skill",
 		// Per-project Claude memory notes (MUST be captured)
-		".claude/projects/-Users-dev-Documents-zuri/memory/MEMORY.md":               "# Zuri Memory\n- no co-author",
-		".claude/projects/-Users-dev-Documents-zuri/memory/zuri-backend-rework.md":  "# Backend Rework Notes",
-		".claude/projects/-Users-dev-Documents-tlhc/memory/MEMORY.md":               "# TLHC Memory",
+		".claude/projects/-Users-dev-Documents-zuri/memory/MEMORY.md":              "# Zuri Memory\n- no co-author",
+		".claude/projects/-Users-dev-Documents-zuri/memory/zuri-backend-rework.md": "# Backend Rework Notes",
+		".claude/projects/-Users-dev-Documents-tlhc/memory/MEMORY.md":              "# TLHC Memory",
 		// Bulky session transcript inside ~/.claude/projects (MUST be skipped!)
-		".claude/projects/-Users-dev-Documents-zuri/session-123.jsonl":              `{"huge":"transcript"}`,
+		".claude/projects/-Users-dev-Documents-zuri/session-123.jsonl": `{"huge":"transcript"}`,
 		// Workspace per-project AI context & gitignored local memory files
-		"Documents/zuri/CLAUDE.local.md":                                            "# Local personal Claude notes",
-		"Documents/zuri/.claude/settings.local.json":                                `{"permissions":{}}`,
-		"Documents/zuri/.claude/memory/topic.md":                                    "# Repo-local memory",
-		"Documents/zuri/.claude/sessions/skip.jsonl":                                `{"skip":true}`,
-		"Documents/zuri/.cursor/rules/arch.mdc":                                     "always use strict types",
-		"Documents/zuri/node_modules/pkg/CLAUDE.md":                                 "MUST SKIP node_modules",
+		"Documents/zuri/CLAUDE.local.md":             "# Local personal Claude notes",
+		"Documents/zuri/.claude/settings.local.json": `{"permissions":{}}`,
+		"Documents/zuri/.claude/memory/topic.md":     "# Repo-local memory",
+		"Documents/zuri/.claude/sessions/skip.jsonl": `{"skip":true}`,
+		"Documents/zuri/.cursor/rules/arch.mdc":      "always use strict types",
+		"Documents/zuri/node_modules/pkg/CLAUDE.md":  "MUST SKIP node_modules",
 	}
 
 	for rel, content := range files {

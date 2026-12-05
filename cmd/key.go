@@ -16,11 +16,11 @@ import (
 )
 
 var (
-	keyQRPublic       bool
-	keyEscrowOutput   string
-	keyPassphrase     string
-	keyRecoverOutput  string
-	keyRecoverForce   bool
+	keyQRPublic      bool
+	keyEscrowOutput  string
+	keyPassphrase    string
+	keyRecoverOutput string
+	keyRecoverForce  bool
 )
 
 var keyCmd = &cobra.Command{
