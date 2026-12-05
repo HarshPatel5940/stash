@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/harshpatel5940/stash/internal/config"
 )
 
 func TestWrapDecryptError_KeyMismatch(t *testing.T) {
@@ -42,5 +44,24 @@ func TestCountBrewApps(t *testing.T) {
 	}
 	if got := countBrewApps([]string{`tap "homebrew/cask"`}); got != 0 {
 		t.Fatalf("taps alone should count as 0 apps, got %d", got)
+	}
+}
+
+func TestRestoreGuardFromConfig(t *testing.T) {
+	t.Setenv("HOME", "/Users/dev")
+	cfg := config.DefaultConfig()
+	cfg.SearchPaths = []string{"/Volumes/Work/code"}
+	g := newRestoreGuard(cfg)
+	if _, err := g.Resolve("/Volumes/Work/code/api/.env"); err != nil {
+		t.Fatalf("configured search path should be allowed: %v", err)
+	}
+	if _, err := g.Resolve("~/.zshrc"); err != nil {
+		t.Fatalf("home should be allowed: %v", err)
+	}
+	if _, err := g.Resolve("/etc/hosts"); err == nil {
+		t.Fatal("/etc/hosts must be rejected")
+	}
+	if !isSyntheticRestoreEntry("wallpaper/wallpaper.json") || isSyntheticRestoreEntry("dotfiles/.zshrc") {
+		t.Fatal("isSyntheticRestoreEntry misclassified entries")
 	}
 }

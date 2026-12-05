@@ -17,6 +17,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/gittracker"
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/packager"
+	"github.com/harshpatel5940/stash/internal/security"
 )
 
 // RehydrateReport summarizes parallel repository cloning, .env injection, and WIP restoration.
@@ -105,9 +106,15 @@ func LoadGitRepos(extractDir string) ([]gittracker.GitRepo, error) {
 // RehydrateRepos clones selected git repositories in parallel back to their
 // original paths, checks out the recorded branch, re-injects matching .env/.pem
 // files from the backup archive, and applies any vaulted WIP patches.
-func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo, extractDir string, concurrency int, dryRun bool) *RehydrateReport {
+//
+// guard limits where repos are cloned and secrets are written; nil allows
+// only the user's home directory.
+func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo, extractDir string, concurrency int, dryRun bool, guard *security.RestoreGuard) *RehydrateReport {
 	if concurrency <= 0 {
 		concurrency = 4
+	}
+	if guard == nil {
+		guard = security.DefaultRestoreGuard()
 	}
 	rep := &RehydrateReport{}
 	if len(repos) == 0 {
@@ -145,7 +152,13 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			dest := expandTilde(repo.Path)
+			dest, err := guard.Resolve(repo.Path)
+			if err != nil {
+				mu.Lock()
+				rep.SkippedRepos = append(rep.SkippedRepos, fmt.Sprintf("%s (skipped: %v)", repo.Path, err))
+				mu.Unlock()
+				return
+			}
 			isGitRepo := dirExists(filepath.Join(dest, ".git"))
 
 			if !isGitRepo {
@@ -184,7 +197,13 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 					return
 				}
 				if repo.Branch != "" && repo.Branch != "HEAD" {
-					_ = exec.Command("git", "-C", dest, "checkout", repo.Branch).Run()
+					if safeBranchName(repo.Branch) {
+						_ = exec.Command("git", "-C", dest, "checkout", repo.Branch).Run()
+					} else {
+						mu.Lock()
+						rep.FailedRepos = append(rep.FailedRepos, fmt.Sprintf("%s: refusing to check out unsafe branch name %q", dest, repo.Branch))
+						mu.Unlock()
+					}
 				}
 				if overlayTmp != "" {
 					overlayDir(overlayTmp, dest)
@@ -206,9 +225,12 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 			// Re-inject .env / .pem files whose original path sits inside this repo
 			injected := 0
 			for _, sf := range secretFiles {
-				orig := expandTilde(sf.OriginalPath)
+				orig, err := guard.Resolve(sf.OriginalPath)
+				if err != nil {
+					continue
+				}
 				rel, err := filepath.Rel(dest, orig)
-				if err != nil || strings.HasPrefix(rel, "..") {
+				if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 					continue
 				}
 				src := filepath.Join(extractDir, filepath.Clean(sf.BackupPath))
@@ -261,13 +283,9 @@ func indexWIPBundles(wipRoot string) map[string]string {
 	return idx
 }
 
-func expandTilde(p string) string {
-	if strings.HasPrefix(p, "~") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[1:])
-		}
-	}
-	return p
+// safeBranchName rejects branch names git would parse as options.
+func safeBranchName(b string) bool {
+	return b != "" && !strings.HasPrefix(b, "-")
 }
 
 func dirExists(p string) bool {

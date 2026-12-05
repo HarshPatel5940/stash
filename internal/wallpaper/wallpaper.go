@@ -112,29 +112,46 @@ func (m *Manager) Restore(backupFile string) error {
 	return nil
 }
 
+// wallpaperScript prints one desktop picture per line so paths that contain
+// ", " (the separator of AppleScript's default list output) stay intact.
+var wallpaperScript = []string{
+	`tell application "System Events" to set pics to picture of every desktop`,
+	`set out to ""`,
+	`repeat with p in pics`,
+	`try`,
+	`set out to out & (p as text) & linefeed`,
+	`on error`,
+	`set out to out & "missing value" & linefeed`,
+	`end try`,
+	`end repeat`,
+	`return out`,
+}
+
 func currentWallpaperPaths() ([]string, error) {
-	out, err := exec.Command("osascript", "-e",
-		`tell application "System Events" to get picture of every desktop`).Output()
+	var args []string
+	for _, line := range wallpaperScript {
+		args = append(args, "-e", line)
+	}
+	out, err := exec.Command("osascript", args...).Output()
 	if err != nil {
 		return nil, err
 	}
-	// osascript prints a comma-separated list when there are multiple desktops.
-	raw := strings.TrimSpace(string(out))
-	if raw == "" {
-		return nil, nil
-	}
-	parts := strings.Split(raw, ", ")
+	return parseWallpaperOutput(string(out)), nil
+}
+
+// parseWallpaperOutput turns newline-separated System Events picture values
+// into file paths, dropping "missing value" (system default / dynamic
+// wallpapers have no file to back up).
+func parseWallpaperOutput(out string) []string {
 	var paths []string
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if !isImagePath(p) {
-			// "missing value" is returned for the system default / dynamic
-			// wallpapers; there is no file to back up.
+	for _, line := range strings.Split(out, "\n") {
+		p := strings.TrimRight(line, "\r")
+		if strings.TrimSpace(p) == "" || !isImagePath(p) {
 			continue
 		}
 		paths = append(paths, p)
 	}
-	return paths, nil
+	return paths
 }
 
 // isImagePath reports whether a System Events picture value is a real file

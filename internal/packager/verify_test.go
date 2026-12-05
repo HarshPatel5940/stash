@@ -114,3 +114,18 @@ func TestCreateFilteredBrewfileRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected Brewfile contents %q", raw)
 	}
 }
+
+func TestMASNotOwnedAndGetHelp(t *testing.T) {
+	if !IsMASNotOwnedError("Error: App 497799835 has not been purchased; use mas get") {
+		t.Fatal("not-purchased error not detected")
+	}
+	if IsMASNotOwnedError("Error: network unreachable") {
+		t.Fatal("network error misdetected as not owned")
+	}
+	if !parseMASGetHelp("OVERVIEW: Get & install free apps\n\nUSAGE: mas get [--force] <app-id> ...") {
+		t.Fatal("mas 7 get help not recognised")
+	}
+	if parseMASGetHelp("OVERVIEW: Mac App Store command-line interface\n\nUSAGE: mas <subcommand>") {
+		t.Fatal("generic help must not count as get support")
+	}
+}

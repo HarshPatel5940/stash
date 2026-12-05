@@ -8,6 +8,7 @@ import (
 
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
+	"github.com/harshpatel5940/stash/internal/incremental"
 )
 
 func TestIdentifySyncAndRescueKit(t *testing.T) {
@@ -87,7 +88,7 @@ func TestGenerateLaunchAgentPlist(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	// Keep prune tests hermetic: never read the real ~/.stash-registry.json.
-	loadIncrementalBases = func() map[string]string { return nil }
+	incremental.LoadBaseIndex = func() map[string]string { return nil }
 	os.Exit(m.Run())
 }
 
@@ -136,9 +137,9 @@ func TestPruneBackupsCollapsesSameDay(t *testing.T) {
 }
 
 func TestPruneBackupsKeepsIncrementalBase(t *testing.T) {
-	orig := loadIncrementalBases
-	defer func() { loadIncrementalBases = orig }()
-	loadIncrementalBases = func() map[string]string {
+	orig := incremental.LoadBaseIndex
+	defer func() { incremental.LoadBaseIndex = orig }()
+	incremental.LoadBaseIndex = func() map[string]string {
 		return map[string]string{
 			"backup-2026-12-05-150000": "backup-2026-12-05-120000",
 			"backup-2026-12-05-120000": "backup-2026-12-05-090000",
@@ -159,5 +160,40 @@ func TestPruneBackupsKeepsIncrementalBase(t *testing.T) {
 	deleted := PruneBackups(dir, 5)
 	if len(deleted) != 0 {
 		t.Fatalf("bases of the kept incremental must survive, deleted %v", deleted)
+	}
+}
+
+func TestSyncToDriveSkipsBackupsThatWouldBePruned(t *testing.T) {
+	src := t.TempDir()
+	mount := t.TempDir()
+	for _, n := range []string{
+		"backup-2026-12-01-100000.tar.gz.age",
+		"backup-2026-12-02-100000.tar.gz.age",
+		"backup-2026-12-03-090000.tar.gz.age",
+		"backup-2026-12-03-100000.tar.gz.age",
+	} {
+		if err := os.WriteFile(filepath.Join(src, n), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := MountedDrive{Config: config.DriveConfig{Name: "T"}, MountPath: mount}
+	rep, err := SyncToDrive(src, target, "", false, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"backup-2026-12-02-100000.tar.gz.age": true,
+		"backup-2026-12-03-100000.tar.gz.age": true,
+	}
+	if len(rep.CopiedFiles) != len(want) {
+		t.Fatalf("copied %v, want only %v", rep.CopiedFiles, want)
+	}
+	for _, n := range rep.CopiedFiles {
+		if !want[n] {
+			t.Fatalf("copied %s which retention would prune", n)
+		}
+	}
+	if len(rep.PrunedFiles) != 0 {
+		t.Fatalf("nothing should need pruning after a retention-aware copy, got %v", rep.PrunedFiles)
 	}
 }

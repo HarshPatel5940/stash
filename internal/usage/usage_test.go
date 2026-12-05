@@ -55,3 +55,28 @@ func TestLoadWithoutSignalReturnsNil(t *testing.T) {
 		t.Fatalf("expected nil usage when no app has a last-used date, got %d entries", len(loaded))
 	}
 }
+
+func TestMatchCaskPrefixOnlyWhenUnambiguous(t *testing.T) {
+	apps := []AppUsage{
+		{Name: "iTerm", NormalizedName: NormalizeName("iTerm")},
+		{Name: "Docker", NormalizedName: NormalizeName("Docker")},
+		{Name: "Microsoft Word Viewer", NormalizedName: NormalizeName("Microsoft Word Viewer")},
+		{Name: "Microsoft Word Helper", NormalizedName: NormalizeName("Microsoft Word Helper")},
+		{Name: "Arc", NormalizedName: NormalizeName("Arc")},
+	}
+	if u, ok := MatchCask("iterm2", apps); !ok || u.Name != "iTerm" {
+		t.Fatalf("iterm2 should match iTerm, got %+v %v", u, ok)
+	}
+	if u, ok := MatchCask("docker-desktop", apps); !ok || u.Name != "Docker" {
+		t.Fatalf("docker-desktop should match Docker, got %+v %v", u, ok)
+	}
+	if u, ok := MatchCask("microsoft-word", apps); ok {
+		t.Fatalf("ambiguous prefix should not match, got %+v", u)
+	}
+	if u, ok := MatchCask("arcade-tool", apps); ok {
+		t.Fatalf("short app names must not prefix-match, got %+v", u)
+	}
+	if u, ok := MatchCask("arc", apps); !ok || u.Name != "Arc" {
+		t.Fatalf("exact match must still work for short names, got %+v %v", u, ok)
+	}
+}

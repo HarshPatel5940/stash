@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -110,8 +111,29 @@ func (s *Server) handleBackupInspect(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.ExpandPaths()
 
+	// The passphrase never travels in the URL: it comes from a POST body or
+	// the X-Stash-Passphrase header.
 	backupRef := r.URL.Query().Get("backup")
-	passphrase := r.URL.Query().Get("passphrase")
+	passphrase := r.Header.Get("X-Stash-Passphrase")
+	if r.Method == http.MethodPost {
+		var body struct {
+			Backup     string `json:"backup"`
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+		if body.Backup != "" {
+			backupRef = body.Backup
+		}
+		if body.Passphrase != "" {
+			passphrase = body.Passphrase
+		}
+	} else if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required")
+		return
+	}
 
 	backupPath, info, err := resolveBackupSafe(backupRef, cfg.BackupDir)
 	if err != nil {
@@ -119,7 +141,7 @@ func (s *Server) handleBackupInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cacheKey := fmt.Sprintf("inspect:%s:%d", backupPath, info.ModTime().UnixNano())
+	cacheKey := fmt.Sprintf("inspect:%s:%d:%s", backupPath, info.ModTime().UnixNano(), passphraseCacheTag(passphrase))
 	val, ts, ref, err := s.cache.GetOrCompute(cacheKey, 30*time.Minute, isForceRefresh(r), func() (any, error) {
 		return inspectArchiveContents(backupPath, cfg, passphrase)
 	})
@@ -353,18 +375,10 @@ func (s *Server) handleInteractiveRestore(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Clean up temp plan file asynchronously after job finishes
+	// Remove the temp plan file once the job finishes.
 	go func() {
-		for {
-			time.Sleep(1 * time.Second)
-			job.mu.Lock()
-			done := job.Finished
-			job.mu.Unlock()
-			if done {
-				_ = os.Remove(planFile)
-				return
-			}
-		}
+		<-job.Done()
+		_ = os.Remove(planFile)
 	}()
 
 	debuglog.Infof("dashboard", "started interactive restore job=%s target=%s dry_run=%v", job.ID, target, req.DryRun)
@@ -372,6 +386,17 @@ func (s *Server) handleInteractiveRestore(w http.ResponseWriter, r *http.Request
 		"job_id": job.ID,
 		"title":  job.Title,
 	})
+}
+
+// passphraseCacheTag separates cached inspections by passphrase so a request
+// with a wrong or empty passphrase is never served a result that was unlocked
+// with someone else's. Only a salted hash prefix is kept in memory.
+func passphraseCacheTag(passphrase string) string {
+	if passphrase == "" {
+		return "nopass"
+	}
+	sum := sha256.Sum256([]byte("stash-inspect:" + passphrase))
+	return hex.EncodeToString(sum[:8])
 }
 
 func copyInspectFile(src, dst string) error {

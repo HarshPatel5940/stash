@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -197,6 +198,26 @@ func TestStateCacheAndBackupInspectEndpoint(t *testing.T) {
 	if len(inspectResp.BrewItems) != 2 {
 		t.Fatalf("expected 2 brew items, got %+v", inspectResp.BrewItems)
 	}
+
+	// The dashboard sends backup + passphrase in a POST body, not the URL.
+	body := bytes.NewBufferString(`{"backup":"backup-2026-12-03-220000.tar.gz.age","passphrase":""}`)
+	req = httptest.NewRequest(http.MethodPost, "/api/backups/inspect", body)
+	req.Header.Set("X-Stash-Token", srv.Token())
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST inspect failed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPassphraseCacheTag(t *testing.T) {
+	if passphraseCacheTag("") != "nopass" {
+		t.Fatal("empty passphrase should map to nopass")
+	}
+	a, b := passphraseCacheTag("right"), passphraseCacheTag("wrong")
+	if a == b || a == "nopass" || strings.Contains(a, "right") {
+		t.Fatalf("cache tags must differ and not contain the passphrase: %q %q", a, b)
+	}
 }
 
 func TestRunJobRejectsFlagLikeBackup(t *testing.T) {
@@ -213,5 +234,49 @@ func TestRunJobRejectsFlagLikeBackup(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: expected 400 for flag-like backup, got %d", path, rec.Code)
 		}
+	}
+}
+
+func TestPruneJobs(t *testing.T) {
+	srv, err := NewServer(Options{Version: "2.0.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	mk := func(id string, finished bool, finishedAgo time.Duration) *Job {
+		j := &Job{ID: id, done: make(chan struct{})}
+		if finished {
+			j.finish(0, "")
+			j.finishedAt = now.Add(-finishedAgo)
+		}
+		srv.jobs[id] = j
+		return j
+	}
+	running := mk("running", false, 0)
+	mk("old", true, 2*time.Hour)
+	for i := 0; i < maxFinishedJobs+5; i++ {
+		mk(fmt.Sprintf("recent-%02d", i), true, time.Duration(i)*time.Second)
+	}
+
+	srv.jobsMu.Lock()
+	srv.pruneJobsLocked(now)
+	srv.jobsMu.Unlock()
+
+	if _, ok := srv.jobs["running"]; !ok {
+		t.Fatal("running job must never be pruned")
+	}
+	if _, ok := srv.jobs["old"]; ok {
+		t.Fatal("job finished over an hour ago should be pruned")
+	}
+	if len(srv.jobs) != maxFinishedJobs+1 {
+		t.Fatalf("expected %d jobs, got %d", maxFinishedJobs+1, len(srv.jobs))
+	}
+	if _, ok := srv.jobs["recent-00"]; !ok {
+		t.Fatal("newest finished job should be kept")
+	}
+	select {
+	case <-running.Done():
+		t.Fatal("running job reported done")
+	default:
 	}
 }

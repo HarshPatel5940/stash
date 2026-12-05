@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // InstalledSet is a snapshot of what Homebrew and mas report as installed.
@@ -146,6 +147,51 @@ func IsMASSignInError(out string) bool {
 		}
 	}
 	return false
+}
+
+// IsMASNotOwnedError reports whether mas install failed because the app was
+// never obtained ("gotten"/purchased) with the signed-in Apple ID.
+func IsMASNotOwnedError(out string) bool {
+	lower := strings.ToLower(out)
+	for _, needle := range []string{
+		"not purchased",
+		"has not been purchased",
+		"not been gotten",
+		"never been gotten",
+		"not gotten",
+		"no previous purchase",
+		"not owned",
+		"mas get",
+		"mas purchase",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	masGetOnce      sync.Once
+	masGetSupported bool
+)
+
+// masSupportsGet reports whether the installed mas has the "get" subcommand
+// (mas 2+; older versions call it "purchase" with different semantics).
+func masSupportsGet() bool {
+	masGetOnce.Do(func() {
+		if !commandExists("mas") {
+			return
+		}
+		// "mas help <unknown>" exits 0 too, so check the usage line itself.
+		out, _ := exec.Command("mas", "help", "get").CombinedOutput()
+		masGetSupported = parseMASGetHelp(string(out))
+	})
+	return masGetSupported
+}
+
+func parseMASGetHelp(out string) bool {
+	return strings.Contains(strings.ToLower(out), "usage: mas get")
 }
 
 // masSignInGate tracks App Store sign-in during a batch of mas installs so

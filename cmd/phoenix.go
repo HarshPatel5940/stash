@@ -18,6 +18,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/packager"
 	"github.com/harshpatel5940/stash/internal/phoenix"
+	"github.com/harshpatel5940/stash/internal/security"
 	"github.com/harshpatel5940/stash/internal/tui"
 	"github.com/harshpatel5940/stash/internal/ui"
 	"github.com/harshpatel5940/stash/internal/usage"
@@ -65,6 +66,7 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 	arch := archiver.NewArchiver()
 	packagesDir := filepath.Join(extractDir, "packages")
 	appUsage, _ := usage.Load(filepath.Join(packagesDir, "app-usage.json"))
+	guard := newRestoreGuard(cfg)
 	var warnings []string
 
 	ui.PrintHeader("Stash Phoenix Fresh-Mac Restore")
@@ -83,11 +85,7 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 		skipped := 0
 		for _, f := range meta.Files {
 			// Skip repo .env/.pem files here if Phase 2 will inject them cleanly after cloning
-			if strings.HasPrefix(f.BackupPath, "macos-defaults/") ||
-				strings.HasPrefix(f.BackupPath, "dock/") ||
-				strings.HasPrefix(f.BackupPath, "wallpaper/") ||
-				strings.HasPrefix(f.BackupPath, "firewall/") ||
-				strings.HasPrefix(f.BackupPath, "git-repos/") {
+			if isSyntheticRestoreEntry(f.BackupPath) {
 				continue
 			}
 
@@ -99,9 +97,11 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 				continue
 			}
 
-			dest := f.OriginalPath
-			if strings.HasPrefix(dest, "~") {
-				dest = filepath.Join(homeDir, dest[1:])
+			dest, err := guard.Resolve(f.OriginalPath)
+			if err != nil {
+				ui.PrintWarning("Skipped %s: %v", f.OriginalPath, err)
+				skipped++
+				continue
 			}
 			if dryRun {
 				restored++
@@ -228,7 +228,7 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 					phoenix.EnsureSSHKeysLoaded(homeDir)
 				}
 				ui.PrintInfo("Re-hydrating %d Git repo(s) in parallel (clone + branch + .env + WIP)...", len(selectedRepos))
-				rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, dryRun)
+				rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, dryRun, guard)
 				ui.PrintSuccess("Repos: %d cloned, %d skipped, %d .env/.pem injected, %d WIP patch(es) reapplied",
 					len(rep.ClonedRepos), len(rep.SkippedRepos), rep.InjectedEnvs, rep.RestoredWIPs)
 				for _, fail := range rep.FailedRepos {
@@ -411,7 +411,7 @@ func selectGUIAppsForPhoenix(guiItems []packager.BrewfileItem, appUsage []usage.
 	return result
 }
 
-func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, planPath string, dryRun bool) error {
+func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, planPath string, dryRun bool, guard *security.RestoreGuard) error {
 	plan, err := phoenix.LoadPlan(planPath)
 	if err != nil {
 		return fmt.Errorf("failed to load restore plan %s: %w", planPath, err)
@@ -446,9 +446,14 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 				continue
 			}
 
-			dest := f.OriginalPath
-			if strings.HasPrefix(dest, "~") {
-				dest = filepath.Join(homeDir, dest[1:])
+			if isSyntheticRestoreEntry(f.BackupPath) {
+				continue
+			}
+			dest, err := guard.Resolve(f.OriginalPath)
+			if err != nil {
+				ui.PrintWarning("Skipped %s: %v", f.OriginalPath, err)
+				skipped++
+				continue
 			}
 
 			if dryRun {
@@ -540,7 +545,7 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 					}
 				} else {
 					phoenix.EnsureSSHKeysLoaded(homeDir)
-					rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, false)
+					rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, false, guard)
 					ui.PrintSuccess("Repos: %d cloned, %d skipped, %d .env/.pem injected, %d WIP patch(es) reapplied",
 						len(rep.ClonedRepos), len(rep.SkippedRepos), rep.InjectedEnvs, rep.RestoredWIPs)
 					for _, fail := range rep.FailedRepos {

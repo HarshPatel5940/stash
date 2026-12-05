@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/harshpatel5940/stash/internal/incremental"
 	"github.com/harshpatel5940/stash/internal/security"
 )
 
@@ -43,8 +45,10 @@ func (cm *CleanupManager) GetBackups() ([]BackupFile, error) {
 		}
 
 		name := entry.Name()
-		ext := filepath.Ext(name)
-		if ext != ".age" && ext != ".gz" {
+		// Only backup archives: the passphrase escrow (stash-key.age) and
+		// other .age files in the backup dir must never be rotated away.
+		if !strings.HasPrefix(name, "backup") ||
+			(!strings.HasSuffix(name, ".tar.gz") && !strings.HasSuffix(name, ".tar.gz.age")) {
 			continue
 		}
 
@@ -72,20 +76,10 @@ func (cm *CleanupManager) RotateByCount(keepCount int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-
 	if len(backups) <= keepCount {
 		return 0, nil
 	}
-
-	deleted := 0
-	for i := keepCount; i < len(backups); i++ {
-		if err := os.Remove(security.CleanPath(backups[i].Path)); err != nil {
-			continue
-		}
-		deleted++
-	}
-
-	return deleted, nil
+	return cm.removeAll(backups[:keepCount], backups[keepCount:]), nil
 }
 
 func (cm *CleanupManager) RotateByAge(maxAge time.Duration) (int, error) {
@@ -95,18 +89,15 @@ func (cm *CleanupManager) RotateByAge(maxAge time.Duration) (int, error) {
 	}
 
 	cutoff := time.Now().Add(-maxAge)
-	deleted := 0
-
+	var kept, planned []BackupFile
 	for _, backup := range backups {
 		if backup.ModTime.Before(cutoff) {
-			if err := os.Remove(security.CleanPath(backup.Path)); err != nil {
-				continue
-			}
-			deleted++
+			planned = append(planned, backup)
+		} else {
+			kept = append(kept, backup)
 		}
 	}
-
-	return deleted, nil
+	return cm.removeAll(kept, planned), nil
 }
 
 func (cm *CleanupManager) RotateBySize(maxSizeBytes int64) (int, error) {
@@ -116,21 +107,40 @@ func (cm *CleanupManager) RotateBySize(maxSizeBytes int64) (int, error) {
 	}
 
 	var totalSize int64
-	deleted := 0
-
+	var kept, planned []BackupFile
 	for _, backup := range backups {
 		if totalSize+backup.Size > maxSizeBytes {
-
-			if err := os.Remove(security.CleanPath(backup.Path)); err != nil {
-				continue
-			}
-			deleted++
+			planned = append(planned, backup)
 		} else {
 			totalSize += backup.Size
+			kept = append(kept, backup)
 		}
 	}
+	return cm.removeAll(kept, planned), nil
+}
 
-	return deleted, nil
+// removeAll deletes the planned backups except those a kept incremental
+// backup depends on, and returns how many were deleted.
+func (cm *CleanupManager) removeAll(kept, planned []BackupFile) int {
+	keptNames := make([]string, 0, len(kept))
+	for _, b := range kept {
+		keptNames = append(keptNames, filepath.Base(b.Path))
+	}
+	byName := make(map[string]BackupFile, len(planned))
+	plannedNames := make([]string, 0, len(planned))
+	for _, b := range planned {
+		n := filepath.Base(b.Path)
+		byName[n] = b
+		plannedNames = append(plannedNames, n)
+	}
+
+	deleted := 0
+	for _, n := range incremental.FilterProtected(plannedNames, keptNames) {
+		if err := os.Remove(security.CleanPath(byName[n].Path)); err == nil {
+			deleted++
+		}
+	}
+	return deleted
 }
 
 func (cm *CleanupManager) GetTotalSize() (int64, error) {

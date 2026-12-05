@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/harshpatel5940/stash/internal/incremental"
 )
 
 func TestGetBackups(t *testing.T) {
@@ -206,5 +208,56 @@ func TestFormatting(t *testing.T) {
 	}
 	if formatDuration(2*time.Hour) != "2 hours" {
 		t.Errorf("formatDuration(2h) failed")
+	}
+}
+
+func TestMain(m *testing.M) {
+	// Never read the real ~/.stash-registry.json in tests.
+	incremental.LoadBaseIndex = func() map[string]string { return nil }
+	os.Exit(m.Run())
+}
+
+func writeAged(t *testing.T, dir, name string, age time.Duration, size int) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, make([]byte, size), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Now().Add(-age)
+	if err := os.Chtimes(p, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRotateKeepsIncrementalBaseAndEscrow(t *testing.T) {
+	orig := incremental.LoadBaseIndex
+	defer func() { incremental.LoadBaseIndex = orig }()
+	incremental.LoadBaseIndex = func() map[string]string {
+		return map[string]string{"backup-2026-12-05-120000": "backup-2026-12-01-090000"}
+	}
+
+	dir := t.TempDir()
+	writeAged(t, dir, "backup-2026-12-01-090000.tar.gz.age", 96*time.Hour, 10) // full base
+	writeAged(t, dir, "backup-2026-12-03-090000.tar.gz.age", 48*time.Hour, 10) // unrelated full
+	writeAged(t, dir, "backup-2026-12-05-120000.tar.gz.age", time.Hour, 10)    // incremental
+	writeAged(t, dir, "stash-key.age", 200*time.Hour, 10)                      // escrow
+
+	cm := NewCleanupManager(dir)
+	for name, rotate := range map[string]func() (int, error){
+		"count": func() (int, error) { return cm.RotateByCount(1) },
+		"age":   func() (int, error) { return cm.RotateByAge(24 * time.Hour) },
+		"size":  func() (int, error) { return cm.RotateBySize(15) },
+	} {
+		if _, err := rotate(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for _, keep := range []string{"backup-2026-12-01-090000.tar.gz.age", "backup-2026-12-05-120000.tar.gz.age", "stash-key.age"} {
+			if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+				t.Fatalf("%s rotation removed %s", name, keep)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "backup-2026-12-03-090000.tar.gz.age")); !os.IsNotExist(err) {
+		t.Fatal("unrelated old backup should have been rotated")
 	}
 }

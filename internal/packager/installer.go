@@ -171,6 +171,17 @@ func (i *Installer) installBrewItemWithRetry(it BrewfileItem, env []string, retr
 		if err == nil {
 			return string(out), nil
 		}
+		if it.Type == "mas" && IsMASNotOwnedError(string(out)) && masSupportsGet() {
+			// mas 2+/7: "install" only handles apps already gotten with
+			// this Apple ID; "get" obtains free apps first.
+			getCmd := exec.Command("mas", "get", args[2])
+			getCmd.Env = env
+			if gOut, gErr := getCmd.CombinedOutput(); gErr == nil {
+				return string(gOut), nil
+			} else {
+				out, err = append(out, gOut...), gErr
+			}
+		}
 		lastOut, lastErr = out, err
 		if !isTransientBrewError(string(out)) {
 			break
@@ -419,8 +430,13 @@ func (i *Installer) InstallMASApps(masFilePath string) (int, error) {
 			continue
 		}
 
-		cmd := exec.Command("mas", "install", appID)
-		output, err := cmd.CombinedOutput()
+		output, err := exec.Command("mas", "install", appID).CombinedOutput()
+		if err != nil && IsMASNotOwnedError(string(output)) && masSupportsGet() {
+			// Not yet gotten with this Apple ID: "mas get" obtains free apps.
+			var getOut []byte
+			getOut, err = exec.Command("mas", "get", appID).CombinedOutput()
+			output = append(output, getOut...)
+		}
 		if err != nil && masGate.recordFailure(string(output)) {
 			masGate.skip(label)
 			bar.Add(1)

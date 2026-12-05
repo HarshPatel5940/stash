@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,13 @@ type Job struct {
 	mu          sync.Mutex
 	lines       []string
 	subscribers map[chan string]struct{}
+	finishedAt  time.Time
+	done        chan struct{} // closed when the job finishes
+}
+
+// Done returns a channel that is closed once the job has finished.
+func (j *Job) Done() <-chan struct{} {
+	return j.done
 }
 
 func (j *Job) appendLine(line string) {
@@ -65,12 +73,20 @@ func (j *Job) appendLine(line string) {
 
 func (j *Job) finish(exitCode int, errMsg string) {
 	j.mu.Lock()
+	if j.Finished {
+		j.mu.Unlock()
+		return
+	}
 	j.Finished = true
 	j.ExitCode = exitCode
 	j.Error = errMsg
+	j.finishedAt = time.Now()
 	for ch := range j.subscribers {
 		close(ch)
 		delete(j.subscribers, ch)
+	}
+	if j.done != nil {
+		close(j.done)
 	}
 	j.mu.Unlock()
 }
@@ -266,9 +282,11 @@ func (s *Server) startJob(title string, args []string, extraEnv ...string) (*Job
 		Args:        args,
 		StartedAt:   time.Now(),
 		subscribers: make(map[chan string]struct{}),
+		done:        make(chan struct{}),
 	}
 
 	s.jobsMu.Lock()
+	s.pruneJobsLocked(time.Now())
 	s.jobs[job.ID] = job
 	s.jobsMu.Unlock()
 
@@ -328,6 +346,44 @@ func (s *Server) startJob(title string, args []string, extraEnv ...string) (*Job
 	}()
 
 	return job, nil
+}
+
+const (
+	// jobRetention is how long a finished job's log stays streamable.
+	jobRetention = time.Hour
+	// maxFinishedJobs caps how many finished jobs are kept in memory.
+	maxFinishedJobs = 50
+)
+
+// pruneJobsLocked drops finished jobs older than jobRetention and, beyond
+// maxFinishedJobs, the oldest finished ones. Running jobs are never dropped.
+// Caller must hold jobsMu.
+func (s *Server) pruneJobsLocked(now time.Time) {
+	type finished struct {
+		id string
+		at time.Time
+	}
+	var keep []finished
+	for id, j := range s.jobs {
+		j.mu.Lock()
+		done, at := j.Finished, j.finishedAt
+		j.mu.Unlock()
+		if !done {
+			continue
+		}
+		if now.Sub(at) > jobRetention {
+			delete(s.jobs, id)
+			continue
+		}
+		keep = append(keep, finished{id, at})
+	}
+	if len(keep) <= maxFinishedJobs {
+		return
+	}
+	sort.Slice(keep, func(a, b int) bool { return keep[a].at.After(keep[b].at) })
+	for _, f := range keep[maxFinishedJobs:] {
+		delete(s.jobs, f.id)
+	}
 }
 
 func (s *Server) handleJobStream(w http.ResponseWriter, r *http.Request) {

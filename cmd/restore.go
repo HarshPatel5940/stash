@@ -19,6 +19,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/packager"
 	"github.com/harshpatel5940/stash/internal/phoenix"
+	"github.com/harshpatel5940/stash/internal/security"
 	"github.com/harshpatel5940/stash/internal/tui"
 	"github.com/harshpatel5940/stash/internal/ui"
 	"github.com/harshpatel5940/stash/internal/usage"
@@ -235,7 +236,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		return runPhoenixRestore(extractDir, tempDir, meta, cfg, restoreNoTUI || !cfg.IsRestoreTUIEnabled(), restoreDryRun, restorePhase, restorePruneUnused)
 	}
 	if strings.TrimSpace(restorePlanFile) != "" {
-		return runPlannedRestore(extractDir, tempDir, meta, strings.TrimSpace(restorePlanFile), restoreDryRun)
+		return runPlannedRestore(extractDir, tempDir, meta, strings.TrimSpace(restorePlanFile), restoreDryRun, newRestoreGuard(cfg))
 	}
 
 	packagesDir := filepath.Join(extractDir, "packages")
@@ -355,10 +356,19 @@ func runRestore(cmd *cobra.Command, args []string) error {
 
 	successCount := 0
 	skippedCount := 0
+	skippedSynthetic := 0
 	var restoreWarnings []string
 
 	if options.RestoreFiles {
+		guard := newRestoreGuard(cfg)
 		for _, fileInfo := range filesToRestore {
+			// Settings, Dock, wallpaper, firewall and repo lists are applied
+			// by their own restore steps, not copied as files.
+			if isSyntheticRestoreEntry(fileInfo.BackupPath) {
+				skippedSynthetic++
+				continue
+			}
+
 			// Validate that the backup path doesn't escape the extraction directory
 			cleanedBackupPath := filepath.Clean(fileInfo.BackupPath)
 			backupFilePath := filepath.Join(extractDir, cleanedBackupPath)
@@ -371,11 +381,11 @@ func runRestore(cmd *cobra.Command, args []string) error {
 				continue
 			}
 
-			destPath := fileInfo.OriginalPath
-
-			if strings.HasPrefix(destPath, "~") {
-				homeDir, _ := os.UserHomeDir()
-				destPath = filepath.Join(homeDir, destPath[1:])
+			destPath, err := guard.Resolve(fileInfo.OriginalPath)
+			if err != nil {
+				ui.PrintWarning("Skipped %s: %v", fileInfo.OriginalPath, err)
+				skippedCount++
+				continue
 			}
 
 			if fileInfo.IsDir {
@@ -405,7 +415,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 			ui.PrintVerbose("Restored: %s", fileInfo.OriginalPath)
 		}
 
-		successCount = len(filesToRestore) - skippedCount
+		successCount = len(filesToRestore) - skippedCount - skippedSynthetic
 		if homeDir, err := os.UserHomeDir(); err == nil {
 			_ = phoenix.FixSSHPermissions(homeDir)
 		}
@@ -804,6 +814,30 @@ func promptRestoreOptions(hasBrewfile, hasMAS, hasVSCode, hasNPM, hasMacOSDefaul
 
 	fmt.Println("\n" + strings.Repeat("=", 50))
 	return options, nil
+}
+
+// newRestoreGuard limits restore destinations to the home directory plus the
+// configured .env/.pem search paths and git search dirs (both may be set
+// outside home and are where backup collected files from).
+func newRestoreGuard(cfg *config.Config) *security.RestoreGuard {
+	homeDir, _ := os.UserHomeDir()
+	var extra []string
+	if cfg != nil {
+		extra = append(extra, cfg.SearchPaths...)
+		extra = append(extra, cfg.GetGitSearchDirs()...)
+	}
+	return security.NewRestoreGuard(homeDir, extra...)
+}
+
+// isSyntheticRestoreEntry reports metadata entries that describe settings
+// snapshots (applied by dedicated restore steps) rather than files to copy.
+func isSyntheticRestoreEntry(backupPath string) bool {
+	for _, prefix := range []string{"macos-defaults/", "dock/", "wallpaper/", "firewall/", "git-repos/"} {
+		if strings.HasPrefix(backupPath, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // passphraseEnv lets callers such as the dashboard hand over the recovery

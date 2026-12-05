@@ -232,6 +232,33 @@ func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, 
 	}
 	var backups []backupCandidate
 
+	// Apply retention before copying so backups that the drive prune would
+	// delete straight away are never copied in the first place.
+	willPrune := map[string]bool{}
+	if keep > 0 {
+		var all []string
+		seen := map[string]bool{}
+		addName := func(n string) {
+			if isPrunableBackupName(n) && !seen[n] {
+				seen[n] = true
+				all = append(all, n)
+			}
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				addName(e.Name())
+			}
+		}
+		if dstEntries, err := os.ReadDir(destDir); err == nil {
+			for _, e := range dstEntries {
+				if !e.IsDir() {
+					addName(e.Name())
+				}
+			}
+		}
+		willPrune = pruneSet(all, keep)
+	}
+
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -241,6 +268,9 @@ func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, 
 			(strings.HasSuffix(name, ".tar.gz.age") || strings.HasSuffix(name, ".tar.gz"))
 		isEscrow := name == crypto.DefaultEscrowFilename
 		if !isBackup && !isEscrow {
+			continue
+		}
+		if isBackup && willPrune[name] {
 			continue
 		}
 
@@ -308,17 +338,37 @@ func PruneBackups(dir string, keep int) []string {
 	}
 	var names []string
 	for _, e := range entries {
-		n := e.Name()
-		if !e.IsDir() && len(n) >= len("backup-2006-01-02-") && strings.HasPrefix(n, "backup-") &&
-			(strings.HasSuffix(n, ".tar.gz.age") || strings.HasSuffix(n, ".tar.gz")) {
-			names = append(names, n)
+		if !e.IsDir() && isPrunableBackupName(e.Name()) {
+			names = append(names, e.Name())
 		}
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+
+	var deleted []string
+	for n := range pruneSet(names, keep) {
+		if os.Remove(filepath.Join(dir, n)) == nil {
+			deleted = append(deleted, n)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(deleted)))
+	return deleted
+}
+
+func isPrunableBackupName(n string) bool {
+	return len(n) >= len("backup-2006-01-02-") && strings.HasPrefix(n, "backup-") &&
+		(strings.HasSuffix(n, ".tar.gz.age") || strings.HasSuffix(n, ".tar.gz"))
+}
+
+// pruneSet applies the retention policy (newest archive per day, newest
+// `keep` days) to names and returns the ones to delete. Bases of kept
+// incremental backups are never selected: deleting them would make the
+// incremental unrestorable.
+func pruneSet(names []string, keep int) map[string]bool {
+	sorted := append([]string(nil), names...)
+	sort.Sort(sort.Reverse(sort.StringSlice(sorted)))
 
 	seenDay := map[string]bool{}
 	var kept, planned []string
-	for _, n := range names {
+	for _, n := range sorted {
 		day := n[len("backup-") : len("backup-")+10]
 		if seenDay[day] {
 			planned = append(planned, n)
@@ -332,51 +382,11 @@ func PruneBackups(dir string, keep int) []string {
 		kept = kept[:keep]
 	}
 
-	// Never delete the base of a kept incremental backup: the incremental
-	// would become unrestorable.
-	protected := map[string]bool{}
-	if bases := loadIncrementalBases(); len(bases) > 0 {
-		for _, n := range kept {
-			seen := map[string]bool{}
-			for base := bases[backupStem(n)]; base != "" && !seen[base]; base = bases[base] {
-				seen[base] = true
-				protected[base] = true
-			}
-		}
+	out := map[string]bool{}
+	for _, n := range incremental.FilterProtected(planned, kept) {
+		out[n] = true
 	}
-
-	var deleted []string
-	for _, n := range planned {
-		if protected[backupStem(n)] {
-			continue
-		}
-		if os.Remove(filepath.Join(dir, n)) == nil {
-			deleted = append(deleted, n)
-		}
-	}
-	return deleted
-}
-
-// backupStem strips the archive extension: backup-2026-01-02-150405.
-func backupStem(name string) string {
-	name = strings.TrimSuffix(name, ".age")
-	return strings.TrimSuffix(name, ".tar.gz")
-}
-
-// loadIncrementalBases maps backup name to its base backup name for every
-// incremental backup in the local registry. Overridable in tests.
-var loadIncrementalBases = func() map[string]string {
-	reg, err := incremental.LoadRegistry()
-	if err != nil || reg == nil {
-		return nil
-	}
-	bases := make(map[string]string, len(reg.Backups))
-	for name, e := range reg.Backups {
-		if e != nil && e.BaseBackup != "" {
-			bases[name] = e.BaseBackup
-		}
-	}
-	return bases
+	return out
 }
 
 // StableBinary returns a path for the stash binary that will survive the

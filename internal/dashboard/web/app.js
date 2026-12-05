@@ -361,9 +361,7 @@
     $("ir-studio").hidden = true;
 
     try {
-      const q = new URLSearchParams({ backup: target });
-      if (pass) q.set("passphrase", pass);
-      const d = await api("/api/backups/inspect?" + q.toString());
+      const d = await api("/api/backups/inspect", { method: "POST", body: { backup: target, passphrase: pass } });
 
       irState.backup = d.backup_name;
       irState.files = d.files || [];

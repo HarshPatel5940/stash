@@ -25,3 +25,12 @@ func TestRestoreSkipsMissingValueEntries(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 }
+
+func TestParseWallpaperOutputKeepsCommas(t *testing.T) {
+	out := "/Users/dev/Pictures/Beach, Sunset.jpg\nmissing value\n/System/Library/Desktop Pictures/Sonoma.heic\n\n"
+	got := parseWallpaperOutput(out)
+	want := []string{"/Users/dev/Pictures/Beach, Sunset.jpg", "/System/Library/Desktop Pictures/Sonoma.heic"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("parseWallpaperOutput = %q, want %q", got, want)
+	}
+}

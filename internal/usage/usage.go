@@ -164,14 +164,30 @@ func MatchCask(caskName string, apps []AppUsage) (*AppUsage, bool) {
 			return &apps[i], true
 		}
 	}
-	// Prefix/contains fallback (e.g. "iterm2" <-> "iterm", "docker-desktop" <-> "docker")
+	// Prefix fallback (e.g. "iterm2" <-> "iTerm", "docker-desktop" <-> "Docker"),
+	// only when exactly one app qualifies: with several candidates (e.g.
+	// "microsoft-word" vs "Microsoft Word" and "Microsoft Word Viewer") we
+	// cannot tell which app the cask installs, so report no match rather than
+	// borrow another app's usage.
+	match := -1
 	for i := range apps {
 		an := apps[i].NormalizedName
-		if len(an) >= 4 && (strings.HasPrefix(target, an) || strings.HasPrefix(an, target)) {
-			return &apps[i], true
+		shorter := len(an)
+		if len(target) < shorter {
+			shorter = len(target)
 		}
+		if shorter < 4 || !(strings.HasPrefix(target, an) || strings.HasPrefix(an, target)) {
+			continue
+		}
+		if match != -1 {
+			return nil, false
+		}
+		match = i
 	}
-	return nil, false
+	if match == -1 {
+		return nil, false
+	}
+	return &apps[match], true
 }
 
 // ShouldPruneByDefault reports whether an app should start unchecked in no-bloat restore.

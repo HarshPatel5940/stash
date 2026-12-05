@@ -9,6 +9,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/gittracker"
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/packager"
+	"github.com/harshpatel5940/stash/internal/security"
 )
 
 func TestSplitBrewfileByPhase(t *testing.T) {
@@ -85,7 +86,7 @@ func TestRehydrateReposWithEnvAndWIP(t *testing.T) {
 		},
 	}
 
-	rep := RehydrateRepos(repos, files, extractDir, 2, false)
+	rep := RehydrateRepos(repos, files, extractDir, 2, false, security.NewRestoreGuard(tmp))
 	if len(rep.ClonedRepos) != 1 || rep.InjectedEnvs != 1 || rep.RestoredWIPs != 1 {
 		t.Fatalf("unexpected rehydrate report: %+v", rep)
 	}
@@ -115,5 +116,31 @@ func replaceAll(s, old, new string) string {
 		}
 		out += s[:idx] + new
 		s = s[idx+len(old):]
+	}
+}
+
+func TestRehydrateReposRejectsUnsafeDestinations(t *testing.T) {
+	tmp := t.TempDir()
+	guard := security.NewRestoreGuard(filepath.Join(tmp, "home"))
+	repos := []gittracker.GitRepo{
+		{Path: "/etc/evil", RemoteURL: "https://example.invalid/x.git"},
+		{Path: filepath.Join(tmp, "home", "..", "outside"), RemoteURL: "https://example.invalid/y.git"},
+	}
+	rep := RehydrateRepos(repos, nil, tmp, 2, false, guard)
+	if len(rep.ClonedRepos) != 0 || len(rep.SkippedRepos) != 2 {
+		t.Fatalf("unsafe repo paths must be skipped, got %+v", rep)
+	}
+}
+
+func TestSafeBranchName(t *testing.T) {
+	for _, b := range []string{"main", "feature/x", "v1.2"} {
+		if !safeBranchName(b) {
+			t.Errorf("%q should be safe", b)
+		}
+	}
+	for _, b := range []string{"", "-b", "--orphan=x"} {
+		if safeBranchName(b) {
+			t.Errorf("%q should be rejected", b)
+		}
 	}
 }
