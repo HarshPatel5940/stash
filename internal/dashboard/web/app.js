@@ -6,14 +6,14 @@
   }
 
   const TAB_META = {
-    overview: ["Flight Deck", "Your Mac reset readiness & quick actions at a glance."],
-    backups: ["Backups, Phoenix & Interactive Restore", "Create encrypted snapshots, run 3-phase Phoenix restore, or cherry-pick individual files & apps."],
-    bloat: ["Storage Bloat & Orphan Radar", "Uncover APFS snapshots, System Data black holes, and non-git personal files."],
-    git: ["Git Safety Net", "Catch dirty repos, hidden stashes, local-only repos, and unpushed branches before wiping."],
-    drives: ["External Auto-Sync & Rescue Drives", "Plug-and-forget StartOnMount mirroring with self-bootstrapping RESTORE_MY_MAC.command."],
-    key: ["Encryption Key & QR Recovery", "Create passphrase escrow (stash-key.age) or print your scannable QR recovery card."],
-    finish: ["Post-Reset Privacy Concierge", "Open exact macOS System Settings panes for Full Disk Access, Accessibility, Touch ID, and more."],
-    logs: ["Secret-Redacted Debug Logs", "Inspect and copy sanitized diagnostic logs for bug reports or improvements."]
+    overview: ["Overview", "Is your Mac ready to be wiped? Start here."],
+    backups: ["Backups & Restore", "Create an encrypted backup, restore a whole Mac, or pick individual files and apps."],
+    bloat: ["Disk Space & Loose Files", "Find what is eating disk space and personal files that are not backed up anywhere else."],
+    git: ["Git Repositories", "Uncommitted changes, stashes, and unpushed commits you would lose in a wipe."],
+    drives: ["External Drives", "Plug in a registered drive and backups sync to it automatically."],
+    key: ["Recovery Key", "Protect your backup key with a passphrase, or print a QR recovery card."],
+    finish: ["After Restore", "Re-grant macOS permissions your apps need, one pane at a time."],
+    logs: ["Logs", "Diagnostic logs with secrets removed, safe to attach to a bug report."]
   };
 
   let currentTab = "overview";
@@ -54,7 +54,7 @@
       pill.textContent = "Syncing in bg...";
       pill.className = "pill info";
     } else if (cachedAtHeader) {
-      pill.textContent = "Cached • Instant";
+      pill.textContent = "Cached";
       pill.className = "pill ok";
     }
   }
@@ -199,7 +199,7 @@
     try {
       const d = await api(withRefresh("/api/overview", force));
       tabLoadedAt.overview = Date.now();
-      $("sidebar-version").textContent = "v" + d.version + " • Control Center";
+      $("sidebar-version").textContent = "Version " + d.version;
       $("sidebar-host").textContent = d.hostname || "localhost";
 
       const score = Math.max(0, Math.min(100, d.readiness_score || 0));
@@ -209,12 +209,12 @@
       ring.style.stroke = score >= 90 ? "var(--ok)" : score >= 65 ? "var(--warn)" : "var(--danger)";
       $("readiness-score").textContent = score + "%";
       $("readiness-headline").textContent =
-        score >= 90 ? "Cleared to Reset Anytime" :
-        score >= 65 ? "Almost Ready to Reset" : "Not Safe to Reset Yet";
+        score >= 90 ? "Ready to reset" :
+        score >= 65 ? "Almost ready" : "Not safe to reset yet";
       $("readiness-desc").textContent =
         score >= 90
-          ? "Your encrypted backup, passphrase escrow, Git repos, and off-device sync are in great shape."
-          : "Resolve the items below to hit 100% Reset Readiness.";
+          ? "Your backup, recovery key, Git repos and off-device copy all look good."
+          : "Fix the items below to get to 100%.";
 
       const blockersEl = $("readiness-blockers");
       blockersEl.innerHTML = "";
@@ -305,7 +305,7 @@
             <div class="btn-row">
               <button class="btn btn-xs btn-primary" data-inspect="${esc(b.name)}">Interactive Restore</button>
               <button class="btn btn-xs btn-secondary" data-verify="${esc(b.name)}">Verify</button>
-              <button class="btn btn-xs btn-ghost" data-phoenix-dry="${esc(b.name)}">Phoenix Preview</button>
+              <button class="btn btn-xs btn-ghost" data-phoenix-dry="${esc(b.name)}">Preview restore</button>
             </div>
           </td>
         `;
@@ -599,7 +599,7 @@
   $("btn-ir-brew-spring").addEventListener("click", () => {
     irState.selectedBrew = new Set(irState.brew.filter((b) => b.default_selected).map((b) => b.raw_line));
     renderIRBrew();
-    toast("Spring Clean applied — stale & unused apps unchecked!");
+    toast("Unused apps unchecked.");
   });
   $("btn-ir-brew-all").addEventListener("click", () => {
     irState.brew.forEach((b) => irState.selectedBrew.add(b.raw_line));
@@ -967,7 +967,7 @@
 
   $("btn-phoenix-run").addEventListener("click", () => {
     const b = $("phoenix-backup-select").value || "1";
-    if (!confirm(`Run Phoenix restore using ${b}? This will restore files and install selected packages.`)) return;
+    if (!confirm(`Run full restore using ${b}? This will restore files and install selected packages.`)) return;
     runJob({
       action: "phoenix",
       backup: b,

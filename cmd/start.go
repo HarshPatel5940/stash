@@ -30,8 +30,8 @@ inside the Stash binary (zero Electron bloat, works offline, protected by a
 random per-session token) and opens it in your browser.
 
 Gives you a friendly Mac Control Center for:
-  - Reset Readiness Flight Deck & Disk/Bloat Forensics
-  - 1-click Backups (+ Git WIP Vault) & 3-Phase Phoenix Restore
+  - Reset readiness overview and disk space check
+  - 1-click Backups (+ Git WIP Vault) & whole-Mac restore
   - External Drive Auto-Sync & Rescue Kit management
   - Passphrase Key Escrow & Printable QR Recovery Card
   - macOS Post-Reset Privacy Concierge & Secret-Redacted Debug Logs`,
