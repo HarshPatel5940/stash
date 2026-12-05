@@ -56,6 +56,7 @@ type SyncReport struct {
 	EscrowCopied     bool
 	RescueKitUpdated bool
 	LatestBackupPath string
+	PrunedFiles      []string
 	Duration         time.Duration
 }
 
@@ -200,7 +201,7 @@ func FindMountedDrives(registered []config.DriveConfig, volumesRoot string) []Mo
 
 // SyncToDrive mirrors backups and optional passphrase escrow (never raw key!)
 // to target drive and optionally refreshes the self-bootstrapping Rescue Kit.
-func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, createRescueKit bool) (*SyncReport, error) {
+func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, createRescueKit bool, keep int) (*SyncReport, error) {
 	start := time.Now()
 	subdir := strings.TrimSpace(target.Config.Subdir)
 	if subdir == "" {
@@ -280,6 +281,10 @@ func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, 
 		report.LatestBackupPath = filepath.Join(destDir, backups[0].name)
 	}
 
+	if keep > 0 {
+		report.PrunedFiles = pruneDriveBackups(destDir, keep)
+	}
+
 	if createRescueKit {
 		if err := WriteRescueKit(target.MountPath, subdir, stashBinaryPath); err == nil {
 			report.RescueKitUpdated = true
@@ -288,6 +293,33 @@ func SyncToDrive(backupDir string, target MountedDrive, stashBinaryPath string, 
 
 	report.Duration = time.Since(start)
 	return report, nil
+}
+
+// pruneDriveBackups deletes the oldest backup archives in destDir so only the
+// newest `keep` remain (mirrors local rotation; the drive never grows forever).
+// Only touches files named backup-*.tar.gz[.age]. Returns deleted names.
+func pruneDriveBackups(destDir string, keep int) []string {
+	entries, err := os.ReadDir(destDir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		n := e.Name()
+		if !e.IsDir() && strings.HasPrefix(n, "backup-") &&
+			(strings.HasSuffix(n, ".tar.gz.age") || strings.HasSuffix(n, ".tar.gz")) {
+			names = append(names, n)
+		}
+	}
+	// Names embed a sortable timestamp: backup-YYYY-MM-DD-HHMMSS.*
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	var deleted []string
+	for i := keep; i < len(names); i++ {
+		if os.Remove(filepath.Join(destDir, names[i])) == nil {
+			deleted = append(deleted, names[i])
+		}
+	}
+	return deleted
 }
 
 // WriteRescueKit places a portable stash binary, a double-clickable
@@ -485,6 +517,15 @@ func Notify(title, message string) {
 	esc := func(s string) string {
 		s = strings.ReplaceAll(s, `\`, `\\`)
 		return strings.ReplaceAll(s, `"`, `\"`)
+	}
+	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
+		// -group makes each new banner replace the previous Stash one
+		// instead of stacking.
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if exec.CommandContext(ctx, tn, "-group", "stash-sync", "-title", title, "-message", message).Run() == nil {
+			return
+		}
 	}
 	script := fmt.Sprintf(`display notification "%s" with title "%s"`, esc(message), esc(title))
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -49,7 +49,7 @@ func TestIdentifySyncAndRescueKit(t *testing.T) {
 	fakeBin := filepath.Join(t.TempDir(), "stash")
 	_ = os.WriteFile(fakeBin, []byte("#!/bin/sh\necho stash\n"), 0755)
 
-	rep, err := SyncToDrive(backupDir, mounted[0], fakeBin, true)
+	rep, err := SyncToDrive(backupDir, mounted[0], fakeBin, true, 0)
 	if err != nil {
 		t.Fatalf("SyncToDrive failed: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestIdentifySyncAndRescueKit(t *testing.T) {
 	}
 
 	// Second sync should skip unchanged files
-	rep2, err := SyncToDrive(backupDir, mounted[0], fakeBin, true)
+	rep2, err := SyncToDrive(backupDir, mounted[0], fakeBin, true, 0)
 	if err != nil {
 		t.Fatalf("second SyncToDrive failed: %v", err)
 	}
@@ -82,5 +82,26 @@ func TestGenerateLaunchAgentPlist(t *testing.T) {
 		if !strings.Contains(plist, want) {
 			t.Fatalf("expected plist to contain %q:\n%s", want, plist)
 		}
+	}
+}
+
+func TestPruneDriveBackupsKeepsNewest(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{
+		"backup-2026-12-01-100000.tar.gz.age",
+		"backup-2026-12-02-100000.tar.gz.age",
+		"backup-2026-12-03-100000.tar.gz.age",
+		"stash-key.age",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deleted := pruneDriveBackups(dir, 2)
+	if len(deleted) != 1 || deleted[0] != "backup-2026-12-01-100000.tar.gz.age" {
+		t.Fatalf("unexpected deleted: %v", deleted)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "stash-key.age")); err != nil {
+		t.Fatal("escrow must survive prune")
 	}
 }

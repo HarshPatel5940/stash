@@ -157,6 +157,9 @@ func ensureDependencies() error {
 	if !commandExists("dockutil") {
 		installBrew("dockutil", "install", "dockutil")
 	}
+	if !commandExists("terminal-notifier") {
+		installBrew("terminal-notifier", "install", "terminal-notifier")
+	}
 	if !commandExists("npm") {
 		installBrew("node (npm)", "install", "node")
 	}

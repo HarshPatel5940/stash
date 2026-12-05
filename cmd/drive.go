@@ -279,11 +279,14 @@ func runDriveSync(cmd *cobra.Command, args []string) error {
 	if shouldBackup {
 		debuglog.Infof("drive", "creating fresh backup before drive sync (latest age=%s)", age)
 		prevIncr := backupIncremental
+		prevVault := backupVaultWIP
+		backupVaultWIP = true // drive attached: also vault dirty/unpushed git WIP
 		if latestBackup != "" {
 			backupIncremental = true
 		}
 		err := runBackup(cmd, nil)
 		backupIncremental = prevIncr
+		backupVaultWIP = prevVault
 		if err != nil {
 			debuglog.Warnf("drive", "pre-sync backup failed: %v", err)
 			ui.PrintWarning("Pre-sync backup failed (will still mirror existing backups): %v", err)
@@ -295,7 +298,7 @@ func runDriveSync(cmd *cobra.Command, args []string) error {
 
 	for _, t := range targets {
 		debuglog.Infof("drive", "syncing %s -> %s", cfg.BackupDir, t.MountPath)
-		rep, err := drive.SyncToDrive(cfg.BackupDir, t, exePath, t.Config.RescueKit)
+		rep, err := drive.SyncToDrive(cfg.BackupDir, t, exePath, t.Config.RescueKit, driveKeepCount(cfg))
 		if err != nil {
 			ui.PrintError("Sync to %s failed: %v", t.Config.Name, err)
 			drive.Notify("Stash Sync Failed", fmt.Sprintf("%s: %v", t.Config.Name, err))
@@ -336,11 +339,29 @@ func runDriveSync(cmd *cobra.Command, args []string) error {
 			ui.PrintDim("  Passphrase escrow synced: %s/%s", rep.TargetDir, crypto.DefaultEscrowFilename)
 		}
 
-		drive.Notify("Stash Sync Complete", summary+" — Safe to nuke anytime.")
+		if len(rep.PrunedFiles) > 0 {
+			ui.PrintDim("  Pruned %d old backup(s) from drive", len(rep.PrunedFiles))
+		}
+
+		// Mounts fire this agent often; only notify when something changed.
+		if !driveOnMount || len(rep.CopiedFiles) > 0 || shouldBackup || strings.Contains(verifiedMsg, "warning") {
+			drive.Notify("Stash Sync Complete", summary+" — Safe to nuke anytime.")
+		}
 	}
 
 	if cfgPath, err := config.ConfigPath(); err == nil {
 		_ = cfg.Save(cfgPath)
 	}
 	return nil
+}
+
+// driveKeepCount returns how many backups to retain on the drive (0 = keep all).
+func driveKeepCount(cfg *config.Config) int {
+	if !cfg.Backup.AutoCleanup || cfg.Backup.KeepCount <= 0 {
+		return 0
+	}
+	if cfg.Backup.KeepCount < 2 {
+		return 2
+	}
+	return cfg.Backup.KeepCount
 }

@@ -270,6 +270,11 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 		}
 	}
 
+	if !dryRun && runP3 {
+		// Used by drive auto-sync for in-place replacing notifications.
+		packager.EnsureBrewFormula("terminal-notifier", "terminal-notifier")
+	}
+
 	fmt.Println()
 	ui.PrintDivider()
 	if len(warnings) > 0 {
@@ -585,6 +590,10 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 		} else if err := installer.InstallNPMPackages(filepath.Join(packagesDir, "npm-global.txt")); err != nil {
 			warnings = append(warnings, fmt.Sprintf("NPM: %v", err))
 		}
+	}
+
+	if !dryRun {
+		packager.EnsureBrewFormula("terminal-notifier", "terminal-notifier")
 	}
 
 	if len(warnings) > 0 {
