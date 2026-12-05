@@ -18,19 +18,19 @@ type OrphanGroup struct {
 }
 
 var cloudSyncDirNames = map[string]bool{
-	"Dropbox":                true,
-	"Google Drive":           true,
-	"OneDrive":               true,
-	"iCloud Drive":           true,
-	"Mobile Documents":       true,
-	"Box":                    true,
-	"node_modules":           true,
-	".Trash":                 true,
-	"stash-backups":          true,
-	".git":                   true,
-	"venv":                   true,
-	".venv":                  true,
-	"__pycache__":            true,
+	"Dropbox":          true,
+	"Google Drive":     true,
+	"OneDrive":         true,
+	"iCloud Drive":     true,
+	"Mobile Documents": true,
+	"Box":              true,
+	"node_modules":     true,
+	".Trash":           true,
+	"stash-backups":    true,
+	".git":             true,
+	"venv":             true,
+	".venv":            true,
+	"__pycache__":      true,
 }
 
 // ScanOrphans scans roots (e.g. ~/Desktop, ~/Downloads, ~/Documents) for files

@@ -28,17 +28,17 @@ var projectAISkipDirs = map[string]bool{
 }
 
 var projectAIFileNames = map[string]bool{
-	"CLAUDE.md":        true,
-	"CLAUDE.local.md":  true,
-	"MEMORY.md":        true,
-	"AGENTS.md":        true,
-	"AGENTS.local.md":  true,
-	"GEMINI.md":        true,
-	"GEMINI.local.md":  true,
-	".cursorrules":     true,
-	".windsurfrules":   true,
-	".clinerules":      true,
-	".mcp.json":        true,
+	"CLAUDE.md":       true,
+	"CLAUDE.local.md": true,
+	"MEMORY.md":       true,
+	"AGENTS.md":       true,
+	"AGENTS.local.md": true,
+	"GEMINI.md":       true,
+	"GEMINI.local.md": true,
+	".cursorrules":    true,
+	".windsurfrules":  true,
+	".clinerules":     true,
+	".mcp.json":       true,
 }
 
 // collectClaudeProjectMemories scans ~/.claude/projects/*/memory and backs up

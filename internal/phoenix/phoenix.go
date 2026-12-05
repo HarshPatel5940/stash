@@ -21,11 +21,11 @@ import (
 
 // RehydrateReport summarizes parallel repository cloning, .env injection, and WIP restoration.
 type RehydrateReport struct {
-	ClonedRepos   []string
-	SkippedRepos  []string
-	FailedRepos   []string
-	InjectedEnvs  int
-	RestoredWIPs  int
+	ClonedRepos  []string
+	SkippedRepos []string
+	FailedRepos  []string
+	InjectedEnvs int
+	RestoredWIPs int
 }
 
 // SplitBrewfileByPhase separates a Brewfile into Phase 2 (taps + fast CLI formulae)
