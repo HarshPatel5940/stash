@@ -160,6 +160,14 @@ browsers:
 - Dock layout (position, autohide, pinned apps with `dockutil`).
 - Desktop wallpaper restore.
 - Application Firewall rules.
+- Login shell (e.g. fish from Homebrew), switched with `chsh` after Homebrew installs it.
+- Computer name (ComputerName, LocalHostName, HostName), set with one sudo prompt only when it differs. Use `--keep-computer-name` to keep the new Mac's name.
+- VS Code, VS Code Insiders, VSCodium and Cursor settings, keybindings and snippets.
+- Language runtimes: nvm, fnm, pyenv, rbenv and volta versions plus the default, and mise/asdf tool versions. Reinstalled after Homebrew and before npm globals.
+- rustup toolchains and uv tools are reinstalled. Ollama models are listed as `ollama pull` suggestions.
+- Your crontab is installed only when the new Mac has none. `/etc/hosts` is never changed: restore shows a diff and the `sudo` command.
+- User LaunchAgents are copied to `~/Library/LaunchAgents` and loaded. Agents whose program is not installed yet are skipped and reported.
+- Each restore ends with a report card (pass/fail per area) and a list of manual steps.
 
 **Requires dependencies (auto-installed by `stash init` when missing):**
 - Homebrew, `mas`, `dockutil`, Node.js/npm, and VS Code (for `code` CLI).
@@ -167,7 +175,7 @@ browsers:
 
 **Common reset gaps (manual today):**
 - Keychain passwords/certificates.
-- Login Items/LaunchAgents.
+- Login Items (System Settings > General > Login Items).
 - TCC privacy permissions (Full Disk Access, Accessibility, etc.).
 - Wi‑Fi/VPN/Proxy profiles.
 - Printers and drivers.

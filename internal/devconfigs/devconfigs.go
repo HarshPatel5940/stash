@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/harshpatel5940/stash/internal/execx"
+	"github.com/harshpatel5940/stash/internal/runtimes"
 )
 
 const maxSingleFileBytes = 10 * 1024 * 1024 // 10 MB cap to avoid accidentally grabbing caches/weights
@@ -94,6 +97,7 @@ func defaultTargets() []targetSpec {
 		{"ai", "Cursor settings", "Library/Application Support/Cursor/User/settings.json", "", "ai/cursor/settings.json", false, true},
 		{"ai", "Cursor keybindings", "Library/Application Support/Cursor/User/keybindings.json", "", "ai/cursor/keybindings.json", false, true},
 		{"ai", "Cursor MCP config", ".cursor/mcp.json", "", "ai/cursor/mcp.json", false, true},
+		{"ai", "Cursor snippets", "Library/Application Support/Cursor/User/snippets", "", "ai/cursor/snippets", true, true},
 		{"ai", "Cursor global rules", ".cursor/rules", "", "ai/cursor/rules", true, true},
 		{"ai", "Cursor memories", ".cursor/memories", "", "ai/cursor/memories", true, true},
 		{"ai", "Windsurf MCP config", ".codeium/windsurf/mcp_config.json", "", "ai/windsurf/mcp_config.json", false, true},
@@ -110,6 +114,17 @@ func defaultTargets() []targetSpec {
 		{"ai", "Codex instructions", ".codex/instructions.md", "", "ai/codex/instructions.md", false, true},
 		{"ai", "Codex skills", ".codex/skills", "", "ai/codex/skills", true, true},
 		{"ai", "Codex memories", ".codex/memories", "", "ai/codex/memories", true, true},
+
+		// VS Code family (Code, Insiders, VSCodium): settings, keybindings, snippets
+		{"editors", "VS Code settings", "Library/Application Support/Code/User/settings.json", "", "editors/vscode/settings.json", false, true},
+		{"editors", "VS Code keybindings", "Library/Application Support/Code/User/keybindings.json", "", "editors/vscode/keybindings.json", false, true},
+		{"editors", "VS Code snippets", "Library/Application Support/Code/User/snippets", "", "editors/vscode/snippets", true, true},
+		{"editors", "VS Code Insiders settings", "Library/Application Support/Code - Insiders/User/settings.json", "", "editors/vscode-insiders/settings.json", false, true},
+		{"editors", "VS Code Insiders keybindings", "Library/Application Support/Code - Insiders/User/keybindings.json", "", "editors/vscode-insiders/keybindings.json", false, true},
+		{"editors", "VS Code Insiders snippets", "Library/Application Support/Code - Insiders/User/snippets", "", "editors/vscode-insiders/snippets", true, true},
+		{"editors", "VSCodium settings", "Library/Application Support/VSCodium/User/settings.json", "", "editors/vscodium/settings.json", false, true},
+		{"editors", "VSCodium keybindings", "Library/Application Support/VSCodium/User/keybindings.json", "", "editors/vscodium/keybindings.json", false, true},
+		{"editors", "VSCodium snippets", "Library/Application Support/VSCodium/User/snippets", "", "editors/vscodium/snippets", true, true},
 
 		// Power-user Mac terminals & window managers
 		{"tools", "Ghostty config", ".config/ghostty/config", "", "tools/ghostty/config", false, true},
@@ -260,6 +275,26 @@ func (c *Collector) CollectAll() ([]CapturedItem, error) {
 				IsDir:         false,
 				AutoRestore:   false,
 			})
+		}
+	}
+
+	// Language runtime versions (nvm, fnm, pyenv, rbenv, volta, mise, asdf)
+	if c.runCmds {
+		if m := runtimes.Collect(c.homeDir, execx.OS{}); len(m.Managers) > 0 {
+			sub := filepath.Join("runtimes", "runtimes.json")
+			if err := runtimes.Save(filepath.Join(c.outputDir, sub), m); err == nil {
+				names := make([]string, 0, len(m.Managers))
+				for _, mg := range m.Managers {
+					names = append(names, mg.Name)
+				}
+				captured = append(captured, CapturedItem{
+					Category:      "runtimes",
+					Name:          "Language runtime versions (" + strings.Join(names, ", ") + ")",
+					OriginalPath:  "runtime versions",
+					BackupRelPath: filepath.Join("dev-configs", sub),
+					AutoRestore:   false, // reinstalled by the runtimes restore step
+				})
+			}
 		}
 	}
 

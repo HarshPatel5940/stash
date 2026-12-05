@@ -81,6 +81,7 @@ func init() {
 	restoreCmd.Flags().StringVarP(&restoreDecryptKey, "decrypt-key", "k", "", "Path to decryption key (default: ~/.stash.key)")
 	restoreCmd.Flags().StringVar(&restorePassphrase, "passphrase", "", "Recovery passphrase (uses stash-key.age escrow if ~/.stash.key is missing)")
 	restoreCmd.Flags().BoolVar(&restoreDryRun, "dry-run", false, "Preview what would be restored")
+	restoreCmd.Flags().BoolVar(&restoreKeepComputerName, "keep-computer-name", false, "Do not change this Mac's computer name to the backed-up one")
 	restoreCmd.Flags().BoolVar(&restoreEditor, "editor", false, "Pick files in editor (git-rebase style)")
 	restoreCmd.Flags().BoolVar(&restoreNoDecrypt, "no-decrypt", false, "Skip decryption")
 	restoreCmd.Flags().BoolVar(&restoreNoTUI, "no-tui", false, "Use Y/n prompts instead of TUI")
@@ -315,6 +316,12 @@ func runRestore(cmd *cobra.Command, args []string) error {
 				fmt.Printf("  %s\n", f.OriginalPath)
 			}
 		}
+		// Preview the extra steps (runtimes, toolchains, LaunchAgents,
+		// computer name). Nothing is installed or changed.
+		x := extrasContext{extractDir: extractDir, dryRun: true, guard: newRestoreGuard(cfg)}
+		restoreRuntimesStep(x)
+		restoreLaunchAgentsStep(x)
+		restoreComputerNameStep(x)
 		return nil
 	}
 
@@ -358,9 +365,11 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	skippedCount := 0
 	skippedSynthetic := 0
 	var restoreWarnings []string
+	card := ui.NewReportCard()
+	extras := extrasContext{extractDir: extractDir, guard: newRestoreGuard(cfg), card: card, warnings: &restoreWarnings}
 
 	if options.RestoreFiles {
-		guard := newRestoreGuard(cfg)
+		guard := extras.guard
 		for _, fileInfo := range filesToRestore {
 			// Settings, Dock, wallpaper, firewall and repo lists are applied
 			// by their own restore steps, not copied as files.
@@ -416,6 +425,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		}
 
 		successCount = len(filesToRestore) - skippedCount - skippedSynthetic
+		addFilesResult(card, successCount, skippedCount)
 		if homeDir, err := os.UserHomeDir(); err == nil {
 			_ = phoenix.FixSSHPermissions(homeDir)
 		}
@@ -446,9 +456,11 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	// to restore them by ticking that box.
 	if options.RestoreMacOSDefaults && fileExists(dockPrefsFile) {
 		ui.PrintVerbose("Restoring Dock layout...")
-		if err := dockprefs.NewManager("").Restore(dockPrefsFile); err != nil {
+		err := dockprefs.NewManager("").Restore(dockPrefsFile)
+		if err != nil {
 			restoreWarnings = append(restoreWarnings, fmt.Sprintf("Dock: %v", err))
 		}
+		addDockResult(card, err)
 	}
 	if options.RestoreMacOSDefaults && fileExists(wallpaperFile) {
 		ui.PrintVerbose("Restoring wallpaper...")
@@ -461,6 +473,9 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		if err := firewall.NewManager("").Restore(firewallFile); err != nil {
 			restoreWarnings = append(restoreWarnings, fmt.Sprintf("Firewall: %v", err))
 		}
+	}
+	if options.RestoreMacOSDefaults {
+		restoreComputerNameStep(extras)
 	}
 
 	installer := packager.NewInstaller(false)
@@ -527,7 +542,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 						}
 					}
 					if parsed, err := packager.ParseBrewfile(tempBrewfile); err == nil {
-						if w := reportMissingBrewItems(parsed); w != "" {
+						if w := reportMissingBrewItems(parsed, card); w != "" {
 							restoreWarnings = append(restoreWarnings, w)
 						}
 					}
@@ -544,7 +559,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 					restoreWarnings = append(restoreWarnings, fmt.Sprintf("Homebrew: %v", err))
 				}
 			}
-			if w := reportMissingBrewItems(items); w != "" {
+			if w := reportMissingBrewItems(items, card); w != "" {
 				restoreWarnings = append(restoreWarnings, w)
 			}
 		}
@@ -558,6 +573,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		} else {
 			ui.PrintSuccess("Installed %d Mac App Store app(s)", count)
 		}
+		addCountResult(card, cardMAS, count, err)
 	}
 
 	if options.InstallVSCode && fileExists(filepath.Join(persistentPackagesDir, "vscode-extensions.txt")) {
@@ -568,6 +584,13 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		} else {
 			ui.PrintSuccess("Installed %d VS Code extension(s)", count)
 		}
+		addCountResult(card, cardVSCode, count, err)
+	}
+
+	// Runtimes after Homebrew (which installs nvm/pyenv/...) and before npm
+	// globals (which need a Node).
+	if options.InstallHomebrew || options.InstallNPM {
+		restoreRuntimesStep(extras)
 	}
 
 	if options.InstallNPM && fileExists(filepath.Join(persistentPackagesDir, "npm-global.txt")) {
@@ -575,6 +598,22 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		if err := installer.InstallNPMPackages(filepath.Join(persistentPackagesDir, "npm-global.txt")); err != nil {
 			restoreWarnings = append(restoreWarnings, fmt.Sprintf("NPM globals: %v", err))
 		}
+	}
+
+	// Apps now exist: rebuild pinned Dock entries (restored earlier, before casks).
+	if options.RestoreMacOSDefaults && fileExists(dockPrefsFile) {
+		err := dockprefs.NewManager("").Restore(dockPrefsFile)
+		if err != nil {
+			restoreWarnings = append(restoreWarnings, fmt.Sprintf("Dock (post-install): %v", err))
+		}
+		addDockResult(card, err)
+	}
+	if options.RestoreMacOSDefaults {
+		restoreLoginShell(extractDir, &restoreWarnings, card)
+	}
+	if options.RestoreFiles {
+		// Last, so the programs the agents point at are installed.
+		restoreLaunchAgentsStep(extras)
 	}
 
 	// Final output
@@ -589,6 +628,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 			ui.PrintDim("  - %s", warning)
 		}
 	}
+	card.Print()
 
 	return nil
 }
@@ -832,6 +872,10 @@ func newRestoreGuard(cfg *config.Config) *security.RestoreGuard {
 // isSyntheticRestoreEntry reports metadata entries that describe settings
 // snapshots (applied by dedicated restore steps) rather than files to copy.
 func isSyntheticRestoreEntry(backupPath string) bool {
+	// Login shell and computer name records are applied by their own steps.
+	if backupPath == "shell/login-shell.json" || backupPath == "system/computer-name.json" {
+		return true
+	}
 	for _, prefix := range []string{"macos-defaults/", "dock/", "wallpaper/", "firewall/", "git-repos/"} {
 		if strings.HasPrefix(backupPath, prefix) {
 			return true

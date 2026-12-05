@@ -51,6 +51,7 @@ func init() {
 	phoenixCmd.Flags().StringVar(&restorePhase, "phase", "all", "Phase to execute: 1, 2, 3, or all")
 	phoenixCmd.Flags().BoolVar(&restorePruneUnused, "prune-unused", false, "Auto-skip stale/unused apps (>180d) and inactive repos (>1yr)")
 	phoenixCmd.Flags().BoolVarP(&restoreVerbose, "verbose", "v", false, "Verbose output")
+	phoenixCmd.Flags().BoolVar(&restoreKeepComputerName, "keep-computer-name", false, "Do not change this Mac's computer name to the backed-up one")
 }
 
 func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg *config.Config, useNoTUI, dryRun bool, phase string, pruneUnused bool) error {
@@ -68,6 +69,8 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 	appUsage, _ := usage.Load(filepath.Join(packagesDir, "app-usage.json"))
 	guard := newRestoreGuard(cfg)
 	var warnings []string
+	card := ui.NewReportCard()
+	x := extrasContext{extractDir: extractDir, dryRun: dryRun, guard: guard, card: card, warnings: &warnings}
 
 	ui.PrintHeader("Stash Phoenix Fresh-Mac Restore")
 	fmt.Printf("  Source : %s (%s)  |  Phase: %s  |  Dry-run: %v\n",
@@ -143,9 +146,11 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 				}
 			}
 			if p := filepath.Join(extractDir, "dock", "dock.json"); fileExists(p) {
-				if err := dockprefs.NewManager("").Restore(p); err != nil {
+				err := dockprefs.NewManager("").Restore(p)
+				if err != nil {
 					warnings = append(warnings, fmt.Sprintf("Dock: %v", err))
 				}
+				addDockResult(card, err)
 			}
 			if p := filepath.Join(extractDir, "wallpaper", "wallpaper.json"); fileExists(p) {
 				if err := wallpaper.NewManager("").Restore(p); err != nil {
@@ -157,6 +162,11 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 					warnings = append(warnings, fmt.Sprintf("Firewall: %v", err))
 				}
 			}
+		}
+
+		restoreComputerNameStep(x)
+		if !dryRun {
+			addFilesResult(card, restored, skipped)
 		}
 
 		// Touch ID sudo check
@@ -206,17 +216,25 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 	}
 
 	if runP2 {
+		// Runtimes need the CLI managers from Homebrew; run them before anything
+		// that needs a Node or Python.
+		restoreRuntimesStep(x)
+
 		// VS Code extensions
 		if extPath := filepath.Join(packagesDir, "vscode-extensions.txt"); fileExists(extPath) {
 			if dryRun {
 				ui.PrintInfo("DRY RUN: Would install VS Code extensions")
 			} else if commandExists("code") {
 				installer := packager.NewInstaller(restoreVerbose)
-				if count, err := installer.InstallVSCodeExtensions(extPath); err != nil {
+				count, err := installer.InstallVSCodeExtensions(extPath)
+				if err != nil {
 					warnings = append(warnings, fmt.Sprintf("VS Code extensions: %v", err))
 				} else if count > 0 {
 					ui.PrintSuccess("Installed %d VS Code extension(s)", count)
 				}
+				addCountResult(card, cardVSCode, count, err)
+			} else {
+				card.Add(cardVSCode, ui.StatusSkip, "'code' command not found")
 			}
 		}
 
@@ -233,6 +251,9 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 					len(rep.ClonedRepos), len(rep.SkippedRepos), rep.InjectedEnvs, rep.RestoredWIPs)
 				for _, fail := range rep.FailedRepos {
 					warnings = append(warnings, "Git clone: "+fail)
+				}
+				if !dryRun {
+					addReposResult(card, len(rep.ClonedRepos), len(rep.SkippedRepos), len(rep.FailedRepos))
 				}
 			}
 		}
@@ -270,9 +291,11 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 						}
 						// Apps now exist: rebuild pinned Dock entries skipped in Phase 1.
 						if p := filepath.Join(extractDir, "dock", "dock.json"); fileExists(p) {
-							if err := dockprefs.NewManager("").Restore(p); err != nil {
+							err := dockprefs.NewManager("").Restore(p)
+							if err != nil {
 								warnings = append(warnings, fmt.Sprintf("Dock (post-install): %v", err))
 							}
+							addDockResult(card, err)
 						}
 					}
 				}
@@ -281,11 +304,18 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 	}
 
 	if !dryRun {
-		if w := reportMissingBrewItems(intendedBrew); w != "" {
+		if w := reportMissingBrewItems(intendedBrew, card); w != "" {
 			warnings = append(warnings, w)
 		}
 	}
 
+	if !dryRun && (runP2 || runP3) {
+		restoreLoginShell(extractDir, &warnings, card)
+	}
+	if runP3 {
+		// Last, so the programs the agents point at are installed.
+		restoreLaunchAgentsStep(x)
+	}
 	if !dryRun && runP3 {
 		// Used by drive auto-sync for in-place replacing notifications.
 		packager.EnsureBrewFormula("terminal-notifier", "terminal-notifier")
@@ -300,6 +330,9 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 		}
 	} else {
 		ui.PrintSuccess("Phoenix restore completed cleanly!")
+	}
+	if !dryRun {
+		card.Print()
 	}
 	ui.PrintDim("  Next step: run 'stash finish' to walk through macOS Privacy permissions & Touch ID sudo.")
 	return nil
@@ -421,6 +454,8 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 	arch := archiver.NewArchiver()
 	packagesDir := filepath.Join(extractDir, "packages")
 	var warnings []string
+	card := ui.NewReportCard()
+	x := extrasContext{extractDir: extractDir, dryRun: dryRun, guard: guard, card: card, warnings: &warnings}
 
 	ui.PrintHeader("Stash Interactive Selective Restore")
 	ui.PrintDivider()
@@ -487,6 +522,7 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 		if !dryRun {
 			_ = phoenix.FixSSHPermissions(homeDir)
 			ui.PrintSuccess("Restored %d selected file(s)/folder(s)", restored)
+			addFilesResult(card, restored, skipped)
 		} else {
 			ui.PrintInfo("DRY RUN: Would restore %d selected file(s)/folder(s)", restored)
 		}
@@ -506,9 +542,11 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 				}
 			}
 			if p := filepath.Join(extractDir, "dock", "dock.json"); fileExists(p) {
-				if err := dockprefs.NewManager("").Restore(p); err != nil {
+				err := dockprefs.NewManager("").Restore(p)
+				if err != nil {
 					warnings = append(warnings, fmt.Sprintf("Dock: %v", err))
 				}
+				addDockResult(card, err)
 			}
 			if p := filepath.Join(extractDir, "wallpaper", "wallpaper.json"); fileExists(p) {
 				if err := wallpaper.NewManager("").Restore(p); err != nil {
@@ -522,6 +560,7 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 			}
 			ui.PrintSuccess("Restored macOS system preferences")
 		}
+		restoreComputerNameStep(x)
 	}
 
 	// 3. Selected Git Repositories + .env + WIP Re-hydration
@@ -551,6 +590,7 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 					for _, fail := range rep.FailedRepos {
 						warnings = append(warnings, "Git clone: "+fail)
 					}
+					addReposResult(card, len(rep.ClonedRepos), len(rep.SkippedRepos), len(rep.FailedRepos))
 				}
 			}
 		}
@@ -584,13 +624,15 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 			if err := installer.InstallBrewPackages(filteredPath); err != nil {
 				warnings = append(warnings, fmt.Sprintf("Homebrew: %v", err))
 			}
-			if w := reportMissingBrewItems(parsed); w != "" {
+			if w := reportMissingBrewItems(parsed, card); w != "" {
 				warnings = append(warnings, w)
 			}
 			if p := filepath.Join(extractDir, "dock", "dock.json"); plan.RestoreMacOSDefaults && fileExists(p) {
-				if err := dockprefs.NewManager("").Restore(p); err != nil {
+				err := dockprefs.NewManager("").Restore(p)
+				if err != nil {
 					warnings = append(warnings, fmt.Sprintf("Dock (post-install): %v", err))
 				}
+				addDockResult(card, err)
 			}
 		}
 	}
@@ -599,20 +641,33 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 	if plan.InstallVSCode && fileExists(filepath.Join(packagesDir, "vscode-extensions.txt")) {
 		if dryRun {
 			ui.PrintInfo("DRY RUN: Would install VS Code extensions")
-		} else if count, err := installer.InstallVSCodeExtensions(filepath.Join(packagesDir, "vscode-extensions.txt")); err != nil {
-			warnings = append(warnings, fmt.Sprintf("VS Code: %v", err))
 		} else {
-			ui.PrintSuccess("Installed %d VS Code extension(s)", count)
+			count, err := installer.InstallVSCodeExtensions(filepath.Join(packagesDir, "vscode-extensions.txt"))
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("VS Code: %v", err))
+			} else {
+				ui.PrintSuccess("Installed %d VS Code extension(s)", count)
+			}
+			addCountResult(card, cardVSCode, count, err)
 		}
 	}
 	if plan.InstallMAS && fileExists(filepath.Join(packagesDir, "mas-apps.txt")) {
 		if dryRun {
 			ui.PrintInfo("DRY RUN: Would install Mac App Store apps")
-		} else if count, err := installer.InstallMASApps(filepath.Join(packagesDir, "mas-apps.txt")); err != nil {
-			warnings = append(warnings, fmt.Sprintf("MAS: %v", err))
 		} else {
-			ui.PrintSuccess("Installed %d Mac App Store app(s)", count)
+			count, err := installer.InstallMASApps(filepath.Join(packagesDir, "mas-apps.txt"))
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("MAS: %v", err))
+			} else {
+				ui.PrintSuccess("Installed %d Mac App Store app(s)", count)
+			}
+			addCountResult(card, cardMAS, count, err)
 		}
+	}
+	// Runtimes after Homebrew (which installs the managers) and before npm
+	// globals (which need a Node).
+	if plan.InstallHomebrew || plan.InstallNPM {
+		restoreRuntimesStep(x)
 	}
 	if plan.InstallNPM && fileExists(filepath.Join(packagesDir, "npm-global.txt")) {
 		if dryRun {
@@ -622,7 +677,11 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 		}
 	}
 
+	if plan.RestoreMacOSDefaults {
+		restoreLaunchAgentsStep(x)
+	}
 	if !dryRun {
+		restoreLoginShell(extractDir, &warnings, card)
 		packager.EnsureBrewFormula("terminal-notifier", "terminal-notifier")
 	}
 
@@ -634,6 +693,9 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 		}
 	} else {
 		ui.PrintSuccess("Interactive restore finished cleanly!")
+	}
+	if !dryRun {
+		card.Print()
 	}
 	return nil
 }
@@ -671,11 +733,12 @@ func brewfileHasApps(brewfilePath string) bool {
 // reportMissingBrewItems checks which intended Brewfile entries are still not
 // installed after the install step, prints them, and returns a warning line
 // (empty when everything is present).
-func reportMissingBrewItems(intended []packager.BrewfileItem) string {
+func reportMissingBrewItems(intended []packager.BrewfileItem, card *ui.ReportCard) string {
 	if len(intended) == 0 {
 		return ""
 	}
 	missing := packager.FindMissingBrewfileItems(intended)
+	addBrewResults(card, intended, missing)
 	if len(missing) == 0 {
 		ui.PrintSuccess("All %d selected Homebrew entries are installed", len(intended))
 		return ""

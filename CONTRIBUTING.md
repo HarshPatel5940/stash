@@ -221,6 +221,8 @@ init → backup → list → diff → sync/cleanup → restore
 - Backup browser data → `internal/browser` (optional)
 - Backup docker/k8s → `internal/docker`, `internal/kubernetes`
 - Backup system prefs → `internal/defaults`, `internal/dockprefs`, `internal/firewall`, `internal/wallpaper`, `internal/fonts`
+- Login shell and computer name → `internal/loginshell`, `internal/computername`
+- Dev configs, editor settings, manifests → `internal/devconfigs`; language runtime versions → `internal/runtimes`
 - Collect packages → `internal/packager`
 - Track git repos → `internal/gittracker`
 - Create metadata → `internal/metadata`
@@ -240,6 +242,9 @@ init → backup → list → diff → sync/cleanup → restore
 - Copy files to original paths
 - Restore permissions, symlinks
 - Restore packages → `internal/recovery`
+- Extra steps shared by plain, Phoenix and dashboard (plan) restores live in `cmd/restore_extras.go`: language runtimes and toolchains (`internal/runtimes`, after Homebrew and before npm globals), LaunchAgents (`internal/launchagents`), computer name (`internal/computername`), login shell
+- External commands in those steps go through `internal/execx.Runner`; tests swap in `execx.Fake` so nothing real runs
+- Every restore path ends with a report card → `internal/ui/report.go`
 
 **4. Advanced**
 - Compare backups → `cmd/diff.go`, `internal/diff`

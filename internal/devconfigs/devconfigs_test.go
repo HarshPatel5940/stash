@@ -140,3 +140,45 @@ func TestCollectClaudeProjectMemoriesAndWorkspaceAIContext(t *testing.T) {
 		t.Error("node_modules CLAUDE.md must NOT be backed up")
 	}
 }
+
+func TestCollectAllCapturesVSCodeFamily(t *testing.T) {
+	home := t.TempDir()
+	out := filepath.Join(t.TempDir(), "dev-configs")
+	for _, rel := range []string{
+		"Library/Application Support/Code/User/settings.json",
+		"Library/Application Support/Code/User/keybindings.json",
+		"Library/Application Support/Code/User/snippets/go.json",
+		"Library/Application Support/VSCodium/User/settings.json",
+	} {
+		full := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("{}"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, err := NewCollectorNoExec(home, out).CollectAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]CapturedItem{}
+	for _, it := range items {
+		byName[it.Name] = it
+	}
+	for _, want := range []string{"VS Code settings", "VS Code keybindings", "VS Code snippets", "VSCodium settings"} {
+		it, ok := byName[want]
+		if !ok {
+			t.Fatalf("%s not captured: %+v", want, items)
+		}
+		if !it.AutoRestore || it.OriginalPath[:2] != "~/" {
+			t.Errorf("%s must be auto-restored to its ~/ path, got %+v", want, it)
+		}
+	}
+	if _, ok := byName["VS Code Insiders settings"]; ok {
+		t.Error("absent editors must not be captured")
+	}
+	if _, err := os.Stat(filepath.Join(out, "editors", "vscode", "snippets", "go.json")); err != nil {
+		t.Errorf("snippets not copied: %v", err)
+	}
+}

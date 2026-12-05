@@ -11,6 +11,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/archiver"
 	"github.com/harshpatel5940/stash/internal/browser"
 	"github.com/harshpatel5940/stash/internal/cleanup"
+	"github.com/harshpatel5940/stash/internal/computername"
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
 	"github.com/harshpatel5940/stash/internal/debuglog"
@@ -19,12 +20,14 @@ import (
 	"github.com/harshpatel5940/stash/internal/docker"
 	"github.com/harshpatel5940/stash/internal/dockprefs"
 	stasherrors "github.com/harshpatel5940/stash/internal/errors"
+	"github.com/harshpatel5940/stash/internal/execx"
 	"github.com/harshpatel5940/stash/internal/finder"
 	"github.com/harshpatel5940/stash/internal/firewall"
 	"github.com/harshpatel5940/stash/internal/fonts"
 	"github.com/harshpatel5940/stash/internal/gittracker"
 	"github.com/harshpatel5940/stash/internal/incremental"
 	"github.com/harshpatel5940/stash/internal/kubernetes"
+	"github.com/harshpatel5940/stash/internal/loginshell"
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/packager"
 	"github.com/harshpatel5940/stash/internal/recovery"
@@ -233,6 +236,8 @@ func runBackup(cmd *cobra.Command, args []string) error {
 		{"Docker", func() error { return backupDocker(tempDir, meta, cfg) }},
 		{"Kubernetes", func() error { return backupKubernetes(tempDir, meta) }},
 		{"DockPrefs", func() error { return backupDockPrefs(tempDir, meta) }},
+		{"LoginShell", func() error { return backupLoginShell(tempDir, meta) }},
+		{"ComputerName", func() error { return backupComputerName(tempDir, meta) }},
 		{"Wallpaper", func() error { return backupWallpaper(tempDir, meta) }},
 		{"Firewall", func() error { return backupFirewall(tempDir, meta) }},
 		{"AppUsage", func() error { return backupAppUsage(tempDir, meta) }},
@@ -1109,6 +1114,48 @@ func backupDockPrefs(tempDir string, meta *metadata.Metadata) error {
 	if backupVerbose {
 		fmt.Println("  ✓ Backed up Dock layout")
 	}
+	return nil
+}
+
+func backupLoginShell(tempDir string, meta *metadata.Metadata) error {
+	if backupDryRun {
+		return nil
+	}
+	if err := loginshell.Backup(filepath.Join(tempDir, "shell")); err != nil {
+		if backupVerbose {
+			fmt.Printf("  ⚠️  Login shell: %v\n", err)
+		}
+		return nil
+	}
+	meta.AddFileInfo(metadata.FileInfo{
+		OriginalPath: "login shell (chsh)",
+		BackupPath:   "shell/login-shell.json",
+		Mode:         0644,
+	})
+	return nil
+}
+
+// backupComputerName records ComputerName, LocalHostName and HostName so a
+// reset Mac gets its name back (applied by restore, not copied as a file).
+func backupComputerName(tempDir string, meta *metadata.Metadata) error {
+	if backupDryRun {
+		return nil
+	}
+	st := computername.Capture(execx.OS{})
+	if len(st) == 0 {
+		return nil
+	}
+	if err := computername.Save(filepath.Join(tempDir, computername.BackupRelPath), st); err != nil {
+		if backupVerbose {
+			fmt.Printf("  ⚠️  Computer name: %v\n", err)
+		}
+		return nil
+	}
+	meta.AddFileInfo(metadata.FileInfo{
+		OriginalPath: "Computer name (scutil)",
+		BackupPath:   computername.BackupRelPath,
+		Mode:         0644,
+	})
 	return nil
 }
 

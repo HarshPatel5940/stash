@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var Version = "2.1.3"
+var Version = "2.1.4"
 
 // launchd (the drive auto-sync LaunchAgent) starts us with a minimal PATH that
 // has no Homebrew, so brew/mas/code/npm look "not installed" and their lists are

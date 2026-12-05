@@ -81,7 +81,9 @@ func isSyntheticSystemEntry(bp string) bool {
 		strings.HasPrefix(bp, "dock/") ||
 		strings.HasPrefix(bp, "wallpaper/") ||
 		strings.HasPrefix(bp, "firewall/") ||
-		strings.HasPrefix(bp, "git-repos/")
+		strings.HasPrefix(bp, "git-repos/") ||
+		bp == "shell/login-shell.json" ||
+		bp == "system/computer-name.json"
 }
 
 func resolveBackupSafe(backupRef, backupDir string) (string, os.FileInfo, error) {
