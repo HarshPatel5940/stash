@@ -83,6 +83,23 @@ func RewriteHTTPSToSSH(raw string) string {
 	return fmt.Sprintf("git@%s:%s", host, repoPath)
 }
 
+// StripHTTPSUserinfo removes stale embedded usernames from HTTP(S) remotes
+// (e.g. https://dw@github.com/org/repo.git -> https://github.com/org/repo.git)
+// so GitHub CLI (gh) credential lookup matches the active authenticated account.
+func StripHTTPSUserinfo(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "https://") &&
+		!strings.HasPrefix(strings.ToLower(trimmed), "http://") {
+		return raw
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.User == nil {
+		return raw
+	}
+	parsed.User = nil
+	return parsed.String()
+}
+
 // NonInteractiveGitEnv returns an environment slice that guarantees `git clone`
 // never blocks on interactive HTTPS credential or SSH host-key prompts.
 func NonInteractiveGitEnv(base []string) []string {

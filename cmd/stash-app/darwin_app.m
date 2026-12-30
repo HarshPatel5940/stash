@@ -2,7 +2,19 @@
 
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
-#include "darwin_app.h"
+#include <stddef.h>
+
+enum {
+	STASH_ACTION_OPEN_OVERVIEW = 1,
+	STASH_ACTION_OPEN_CLOUD    = 2,
+	STASH_ACTION_OPEN_DRIVES   = 3,
+	STASH_ACTION_OPEN_RESTORE  = 4,
+	STASH_ACTION_BACKUP_NOW    = 5,
+	STASH_ACTION_SYNC_CLOUD    = 6,
+	STASH_ACTION_SYNC_DRIVES   = 7,
+};
+
+extern void stashGoMenuAction(int action);
 
 @interface StashAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler>
 @property (nonatomic, strong) NSStatusItem *statusItem;

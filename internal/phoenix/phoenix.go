@@ -236,8 +236,11 @@ func RehydrateReposWithOptions(repos []gittracker.GitRepo, backupFiles []metadat
 				}
 
 				cloneURL := repo.RemoteURL
-				if opts.AuthMode == GitAuthSSH {
+				switch opts.AuthMode {
+				case GitAuthSSH:
 					cloneURL = RewriteHTTPSToSSH(cloneURL)
+				case GitAuthGH:
+					cloneURL = StripHTTPSUserinfo(cloneURL)
 				}
 
 				cmd := exec.Command("git", "clone", "--", cloneURL, dest)

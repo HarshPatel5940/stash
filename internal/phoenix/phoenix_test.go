@@ -166,6 +166,23 @@ func TestRewriteHTTPSToSSH(t *testing.T) {
 	}
 }
 
+func TestStripHTTPSUserinfo(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"https://dw@github.com/org/repo.git", "https://github.com/org/repo.git"},
+		{"https://harsh@github.com/HarshPatel5940/stash", "https://github.com/HarshPatel5940/stash"},
+		{"https://github.com/HarshPatel5940/stash.git", "https://github.com/HarshPatel5940/stash.git"},
+		{"git@github.com:HarshPatel5940/stash.git", "git@github.com:HarshPatel5940/stash.git"},
+	}
+	for _, tc := range cases {
+		if got := StripHTTPSUserinfo(tc.in); got != tc.want {
+			t.Errorf("StripHTTPSUserinfo(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestNonInteractiveGitEnv(t *testing.T) {
 	env := NonInteractiveGitEnv([]string{"PATH=/usr/bin", "GIT_TERMINAL_PROMPT=1"})
 	seen := map[string]string{}
