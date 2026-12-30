@@ -93,6 +93,8 @@
           <p class="subtitle" id="page-subtitle">Is your Mac ready to be wiped? Start here.</p>
         </div>
         <div class="topbar-actions">
+          <a class="pill info" id="update-pill" href="#" target="_blank" rel="noopener" hidden style="text-decoration:none">Update available</a>
+          <button class="btn btn-ghost btn-sm" id="btn-cmdk" title="Open Command Palette (Cmd+K)">Search <span class="kbd">⌘K</span></button>
           <span class="pill" id="cache-status-pill" title="Results are cached so switching tabs is instant">Cached</span>
           <button class="btn btn-ghost" id="btn-refresh">Refresh</button>
           <button class="btn btn-secondary" id="btn-quick-verify">Verify Latest</button>
@@ -132,6 +134,10 @@
               <div class="readiness-info">
                 <h2 id="readiness-headline">Checking your Mac…</h2>
                 <p id="readiness-desc" class="muted">Looking at backups, recovery key, Git repos and off-device copies.</p>
+                <div class="btn-row" style="margin-top:10px">
+                  <button class="btn btn-primary btn-sm" id="btn-autopilot-run">Make Mac Wipe-Safe</button>
+                  <span class="muted" style="font-size:12px">Push repos, back up + WIP, verify, and sync off-device</span>
+                </div>
                 <div class="blocker-list" id="readiness-blockers"></div>
               </div>
             </div>
@@ -155,6 +161,13 @@
                 <button class="btn btn-sm btn-ghost" id="btn-run-preflight">Run full check</button>
               </div>
             </div>
+          </div>
+
+          <div class="drift-strip" id="drift-strip">
+            <div class="drift-metrics" id="drift-metrics">
+              <span class="muted">Checking changes since last backup...</span>
+            </div>
+            <button class="btn btn-xs btn-secondary" id="btn-drift-backup">Snapshot now</button>
           </div>
 
           <div class="tally-strip">
@@ -490,6 +503,7 @@
             </div>
 
             <div class="preset-grid" id="cloud-preset-grid">
+              <button type="button" class="preset-card" data-preset="icloud"><strong>iCloud Drive</strong><span>Zero setup · Apple ID</span></button>
               <button type="button" class="preset-card active" data-preset="r2"><strong>Cloudflare R2</strong><span>Zero egress · auto</span></button>
               <button type="button" class="preset-card" data-preset="b2"><strong>Backblaze B2</strong><span>Low-cost S3</span></button>
               <button type="button" class="preset-card" data-preset="aws"><strong>AWS S3</strong><span>Standard S3</span></button>
@@ -501,15 +515,15 @@
 
             <div class="form-row">
               <div class="form-group">
-                <label>Bucket Name</label>
+                <label id="cloud-bucket-label">Bucket Name</label>
                 <input type="text" id="cloud-bucket" placeholder="my-mac-stash" />
               </div>
-              <div class="form-group">
+              <div class="form-group" id="cloud-region-group">
                 <label>Region</label>
                 <input type="text" id="cloud-region" placeholder="auto or us-east-1" />
               </div>
             </div>
-            <div class="form-row">
+            <div class="form-row" id="cloud-endpoint-row">
               <div class="form-group">
                 <label>Endpoint URL <span class="muted">(blank for AWS S3)</span></label>
                 <input type="text" id="cloud-endpoint" placeholder="https://<account-id>.r2.cloudflarestorage.com" />
@@ -519,7 +533,7 @@
                 <input type="text" id="cloud-prefix" placeholder="stash" />
               </div>
             </div>
-            <div class="form-row">
+            <div class="form-row" id="cloud-creds-row">
               <div class="form-group">
                 <label>Access Key ID <span class="muted">(macOS Keychain)</span></label>
                 <input type="text" id="cloud-access-key" placeholder="Leave blank to keep existing Keychain key" />
@@ -587,10 +601,13 @@
             <div class="card-header-row">
               <div>
                 <h3>Backups in Cloud</h3>
-                <p class="muted">Pull any encrypted backup + <code>stash-key.age</code> onto a new Mac to restore immediately.</p>
+                <p class="muted">Pull any encrypted backup + <code>stash-key.age</code> from this Mac or another Mac sharing the same destination.</p>
               </div>
               <div class="btn-row">
-                <span class="pill" id="cloud-escrow-pill" hidden>Escrow in Cloud ✓</span>
+                <select id="cloud-machine-select" style="width:auto;min-width:170px">
+                  <option value="">This Mac (default)</option>
+                </select>
+                <span class="pill" id="cloud-escrow-pill" hidden>Escrow in Cloud</span>
                 <button class="btn btn-secondary btn-sm" id="btn-cloud-list-refresh">Browse Cloud Backups</button>
               </div>
             </div>
@@ -643,10 +660,13 @@
           <div class="card">
             <div class="card-header-row">
               <div>
-                <h3>macOS Permissions</h3>
-                <p class="muted">Open the System Settings pane for each permission your installed apps usually need.</p>
+                <h3>macOS Permissions &amp; Touch ID</h3>
+                <p class="muted">Open System Settings panes for app permissions or enable Touch ID for <code>sudo</code> in one click.</p>
               </div>
-              <button class="btn btn-ghost btn-sm" id="btn-refresh-finish">Re-check</button>
+              <div class="btn-row">
+                <button class="btn btn-primary btn-sm" id="btn-enable-touchid-sudo">Enable Touch ID for sudo</button>
+                <button class="btn btn-ghost btn-sm" id="btn-refresh-finish">Re-check</button>
+              </div>
             </div>
             <div id="finish-list" class="finish-list"></div>
           </div>
@@ -679,6 +699,49 @@
                 </div>
                 <button class="btn btn-secondary btn-sm" id="btn-sys-bootstrap">Check &amp; Install Helpers</button>
               </div>
+              <div class="finish-row">
+                <div>
+                  <strong>Touch ID for <code>sudo</code></strong>
+                  <div class="muted" style="font-size:12px">Approve terminal &amp; Homebrew admin prompts with Touch ID instead of typing your password.</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btn-sys-touchid">Enable Touch ID</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Backup Scope &amp; Retention</h3>
+                <p class="muted">Choose what gets backed up without editing <code>~/.stash.yaml</code> manually.</p>
+              </div>
+              <button class="btn btn-primary btn-sm" id="btn-scope-save">Save Backup Scope</button>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Local backups to keep</label>
+                <input type="number" id="scope-keep-count" min="1" max="50" value="5" />
+              </div>
+              <div class="form-group">
+                <label>Secret folders in home (comma-separated)</label>
+                <input type="text" id="scope-secret-dirs" placeholder=".ssh, .gnupg, .aws" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Git scan directories (comma-separated)</label>
+                <input type="text" id="scope-git-dirs" placeholder="~/Documents, ~/Projects, ~/Code" />
+              </div>
+              <div class="form-group">
+                <label>Additional dotfiles (comma-separated)</label>
+                <input type="text" id="scope-extra-dotfiles" placeholder=".custom_aliases, .npmrc" />
+              </div>
+            </div>
+            <div class="checkbox-grid">
+              <label class="toggle-row"><input type="checkbox" id="scope-auto-cleanup" checked /><span>Automatically prune oldest local backups beyond keep count</span></label>
+              <label class="toggle-row"><input type="checkbox" id="scope-macos-defaults" checked /><span>Back up macOS Defaults, Dock, Wallpaper &amp; Firewall</span></label>
+              <label class="toggle-row"><input type="checkbox" id="scope-dev-configs" checked /><span>Back up modern AI &amp; dev configs (Claude, Cursor, VS Code settings, runtimes)</span></label>
+              <label class="toggle-row"><input type="checkbox" id="scope-browsers" /><span>Back up browser bookmarks &amp; extensions</span></label>
             </div>
           </div>
         </section>
@@ -721,6 +784,45 @@
         <pre class="drawer-body" id="terminal-output"></pre>
       </div>
     </main>
+  </div>
+
+  <!-- GLOBAL CMD+K COMMAND PALETTE -->
+  <div class="cmdk-backdrop" id="cmdk-backdrop" hidden>
+    <div class="cmdk-dialog" role="dialog" aria-label="Command palette">
+      <div class="cmdk-input-wrap">
+        <input type="text" id="cmdk-input" placeholder="Type a command, tab, or theme (e.g. wipe-safe, npm, icloud, dusk)..." autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div class="cmdk-list" id="cmdk-list"></div>
+    </div>
+  </div>
+
+  <!-- NATIVE MENU BAR NSPOPOVER MINI-DASHBOARD (?popover=1) -->
+  <div class="popover-shell" id="popover-shell">
+    <div class="pop-head">
+      <div class="pop-ring">
+        <svg viewBox="0 0 60 60">
+          <circle class="ring-bg" cx="30" cy="30" r="24" stroke-width="5" />
+          <circle class="ring-fg" id="pop-ring-fg" cx="30" cy="30" r="24" stroke-width="5" stroke-dasharray="150.8" stroke-dashoffset="150.8" />
+        </svg>
+        <div class="pop-ring-val" id="pop-score">--</div>
+      </div>
+      <div style="min-width:0;flex:1">
+        <div style="font-weight:600;font-size:14px" id="pop-headline">Checking Mac...</div>
+        <div class="muted" style="font-size:12px" id="pop-sub">Loading readiness</div>
+      </div>
+    </div>
+    <div class="pop-actions">
+      <button type="button" class="pop-action-btn primary" data-pop-action="autopilot"><span>Make Mac Wipe-Safe</span><span style="font-size:11.5px;opacity:0.85">All-in-one</span></button>
+      <button type="button" class="pop-action-btn" data-pop-action="backup"><span>Back Up Now (+ Git WIP)</span><span class="muted" style="font-size:11.5px">Snapshot</span></button>
+      <button type="button" class="pop-action-btn" data-pop-action="cloud-sync"><span>Sync to Cloud Now</span><span class="muted" style="font-size:11.5px" id="pop-cloud-meta">Cloud</span></button>
+      <button type="button" class="pop-action-btn" data-pop-action="clean-caches"><span>Clean Safe Dev Caches</span><span class="muted" style="font-size:11.5px">npm / brew / go</span></button>
+      <button type="button" class="pop-action-btn" data-pop-open="overview"><span>Open Control Center</span><span class="muted" style="font-size:11.5px">Full UI</span></button>
+    </div>
+    <div class="pop-foot">
+      <span class="muted mono" style="font-size:11px" id="pop-host">Stash</span>
+      <button type="button" class="btn btn-xs btn-ghost" id="pop-quit-btn">Quit Stash</button>
+    </div>
   </div>
 
   <div id="toast-container" class="toast-container"></div>

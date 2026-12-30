@@ -44,13 +44,19 @@ type BackupEntry struct {
 	LastModified time.Time `json:"last_modified"` // Last modification time
 }
 
+// MachineLister is optionally implemented by providers that support multi-Mac prefixes.
+type MachineLister interface {
+	ListMachines(ctx context.Context) ([]string, error)
+}
+
 // Config holds cloud storage configuration
 type Config struct {
-	Provider        string `yaml:"provider"` // "s3" (also works for B2, MinIO, R2, etc.)
+	Provider        string `yaml:"provider"` // "s3" or "folder" (iCloud Drive / Dropbox / synced dir)
 	Preset          string `yaml:"preset,omitempty"`
 	Bucket          string `yaml:"bucket"`
 	Region          string `yaml:"region"`
 	Endpoint        string `yaml:"endpoint,omitempty"` // Custom endpoint for S3-compatible services
+	BasePrefix      string `yaml:"-"`                  // Base prefix before machine hostname (for ListMachines)
 	Prefix          string `yaml:"prefix,omitempty"`   // Path prefix for backups
 	AccessKeyID     string `yaml:"-"`                  // Loaded from macOS Keychain at runtime (never serialized)
 	SecretAccessKey string `yaml:"-"`                  // Loaded from macOS Keychain at runtime (never serialized)
@@ -58,6 +64,9 @@ type Config struct {
 
 // NewProvider creates a new cloud storage provider based on configuration
 func NewProvider(cfg Config) (Provider, error) {
+	if cfg.Provider == "folder" || cfg.Preset == "icloud" || cfg.Preset == "folder" {
+		return NewFolderProvider(cfg)
+	}
 	switch cfg.Provider {
 	case "s3", "":
 		return NewS3Provider(cfg)

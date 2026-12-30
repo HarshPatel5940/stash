@@ -92,10 +92,12 @@ func (s *Server) handleCloud(w http.ResponseWriter, r *http.Request) {
 			account = keychain.DefaultAccount
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"cloud":            cc,
-			"has_credentials":  keychain.HasCloudCredentials(s.keychainStore(), account),
-			"presets":          cloud.Presets(),
-			"effective_prefix": cloud.BuildMachinePrefix(cc.Prefix, cc.MachinePrefix, ""),
+			"cloud":               cc,
+			"has_credentials":     keychain.HasCloudCredentials(s.keychainStore(), account),
+			"presets":             cloud.Presets(),
+			"effective_prefix":    cloud.BuildMachinePrefix(cc.Prefix, cc.MachinePrefix, ""),
+			"icloud_available":    cloud.IsICloudAvailable(),
+			"icloud_default_path": cloud.DefaultICloudDir(),
 		})
 		return
 	}
@@ -122,6 +124,14 @@ func (s *Server) handleCloud(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	preset := cloud.LookupPreset(req.Preset)
+	providerType := "s3"
+	bucket := strings.TrimSpace(req.Bucket)
+	if preset.ID == "icloud" {
+		providerType = "folder"
+		if bucket == "" {
+			bucket = cloud.DefaultICloudDir()
+		}
+	}
 	region := strings.TrimSpace(req.Region)
 	if region == "" {
 		region = preset.DefaultRegion
@@ -130,7 +140,7 @@ func (s *Server) handleCloud(w http.ResponseWriter, r *http.Request) {
 	if cfg.Cloud != nil && cfg.Cloud.KeychainAccount != "" {
 		account = cfg.Cloud.KeychainAccount
 	}
-	if strings.TrimSpace(req.AccessKeyID) != "" || strings.TrimSpace(req.SecretAccessKey) != "" {
+	if providerType != "folder" && (strings.TrimSpace(req.AccessKeyID) != "" || strings.TrimSpace(req.SecretAccessKey) != "") {
 		if err := keychain.SaveCloudCredentials(s.keychainStore(), account, keychain.CloudCredentials{
 			AccessKeyID:     strings.TrimSpace(req.AccessKeyID),
 			SecretAccessKey: strings.TrimSpace(req.SecretAccessKey),
@@ -142,9 +152,9 @@ func (s *Server) handleCloud(w http.ResponseWriter, r *http.Request) {
 
 	cfg.Cloud = &config.CloudConfig{
 		Enabled:         req.Enabled,
-		Provider:        "s3",
+		Provider:        providerType,
 		Preset:          preset.ID,
-		Bucket:          strings.TrimSpace(req.Bucket),
+		Bucket:          bucket,
 		Region:          region,
 		Endpoint:        strings.TrimSpace(req.Endpoint),
 		Prefix:          strings.TrimSpace(req.Prefix),
@@ -176,32 +186,11 @@ func (s *Server) handleCloudTest(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
 		return
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	provider, cfg, err := s.buildCloudProviderForDashboard("")
+	if err == http.ErrNoLocation {
+		writeJSONError(w, http.StatusBadRequest, "cloud destination is not configured yet")
 		return
 	}
-	if cfg.Cloud == nil || strings.TrimSpace(cfg.Cloud.Bucket) == "" {
-		writeJSONError(w, http.StatusBadRequest, "cloud bucket is not configured yet")
-		return
-	}
-	account := cfg.Cloud.KeychainAccount
-	if account == "" {
-		account = keychain.DefaultAccount
-	}
-	cc := cloud.Config{
-		Provider: "s3",
-		Preset:   cfg.Cloud.Preset,
-		Bucket:   cfg.Cloud.Bucket,
-		Region:   cfg.Cloud.Region,
-		Endpoint: cfg.Cloud.Endpoint,
-		Prefix:   cloud.BuildMachinePrefix(cfg.Cloud.Prefix, cfg.Cloud.MachinePrefix, ""),
-	}
-	if creds, err := keychain.LoadCloudCredentials(s.keychainStore(), account); err == nil && creds != nil {
-		cc.AccessKeyID = creds.AccessKeyID
-		cc.SecretAccessKey = creds.SecretAccessKey
-	}
-	provider, err := cloud.NewProvider(cc)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -321,37 +310,86 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) buildCloudProviderForDashboard() (cloud.Provider, *config.Config, error) {
+func (s *Server) buildCloudProviderForDashboard(machineOverride string) (cloud.Provider, *config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, nil, err
 	}
 	cfg.ExpandPaths()
-	if cfg.Cloud == nil || strings.TrimSpace(cfg.Cloud.Bucket) == "" {
+	if cfg.Cloud == nil {
+		return nil, cfg, http.ErrNoLocation
+	}
+	providerType := cfg.Cloud.Provider
+	if providerType == "" {
+		providerType = "s3"
+	}
+	if cfg.Cloud.Preset == "icloud" || cfg.Cloud.Preset == "folder" {
+		providerType = "folder"
+	}
+	bucket := strings.TrimSpace(cfg.Cloud.Bucket)
+	if providerType == "folder" && bucket == "" {
+		bucket = cloud.DefaultICloudDir()
+	}
+	if bucket == "" {
 		return nil, cfg, http.ErrNoLocation
 	}
 	account := cfg.Cloud.KeychainAccount
 	if account == "" {
 		account = keychain.DefaultAccount
 	}
-	cc := cloud.Config{
-		Provider: "s3",
-		Preset:   cfg.Cloud.Preset,
-		Bucket:   cfg.Cloud.Bucket,
-		Region:   cfg.Cloud.Region,
-		Endpoint: cfg.Cloud.Endpoint,
-		Prefix:   cloud.BuildMachinePrefix(cfg.Cloud.Prefix, cfg.Cloud.MachinePrefix, ""),
+	effPrefix := cloud.BuildMachinePrefix(cfg.Cloud.Prefix, cfg.Cloud.MachinePrefix, "")
+	if m := strings.Trim(strings.TrimSpace(machineOverride), "/"); m != "" && !strings.Contains(m, "..") {
+		base := strings.Trim(strings.TrimSpace(cfg.Cloud.Prefix), "/")
+		if base != "" {
+			effPrefix = base + "/" + m
+		} else {
+			effPrefix = m
+		}
 	}
-	if creds, err := keychain.LoadCloudCredentials(s.keychainStore(), account); err == nil && creds != nil {
-		cc.AccessKeyID = creds.AccessKeyID
-		cc.SecretAccessKey = creds.SecretAccessKey
+	cc := cloud.Config{
+		Provider:   providerType,
+		Preset:     cfg.Cloud.Preset,
+		Bucket:     bucket,
+		Region:     cfg.Cloud.Region,
+		Endpoint:   cfg.Cloud.Endpoint,
+		BasePrefix: cfg.Cloud.Prefix,
+		Prefix:     effPrefix,
+	}
+	if providerType != "folder" {
+		if creds, err := keychain.LoadCloudCredentials(s.keychainStore(), account); err == nil && creds != nil {
+			cc.AccessKeyID = creds.AccessKeyID
+			cc.SecretAccessKey = creds.SecretAccessKey
+		}
 	}
 	p, err := cloud.NewProvider(cc)
 	return p, cfg, err
 }
 
+func (s *Server) handleCloudMachines(w http.ResponseWriter, r *http.Request) {
+	provider, _, err := s.buildCloudProviderForDashboard("")
+	if err == http.ErrNoLocation {
+		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "machines": []string{}})
+		return
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var machines []string
+	if ml, ok := provider.(cloud.MachineLister); ok {
+		machines, _ = ml.ListMachines(r.Context())
+	}
+	current := cloud.BuildMachinePrefix("", true, "")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"configured": true,
+		"current":    current,
+		"machines":   machines,
+	})
+}
+
 func (s *Server) handleCloudBackups(w http.ResponseWriter, r *http.Request) {
-	provider, cfg, err := s.buildCloudProviderForDashboard()
+	machine := strings.TrimSpace(r.URL.Query().Get("machine"))
+	provider, cfg, err := s.buildCloudProviderForDashboard(machine)
 	if err == http.ErrNoLocation {
 		writeJSON(w, http.StatusOK, map[string]any{"configured": false, "backups": []cloud.BackupEntry{}})
 		return
@@ -367,10 +405,16 @@ func (s *Server) handleCloudBackups(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].LastModified.After(list[j].LastModified) })
 	hasEscrow, _ := provider.Exists(crypto.DefaultEscrowFilename)
+	var machines []string
+	if ml, ok := provider.(cloud.MachineLister); ok {
+		machines, _ = ml.ListMachines(r.Context())
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configured": true,
 		"provider":   provider.GetName(),
 		"bucket":     cfg.Cloud.Bucket,
+		"machine":    machine,
+		"machines":   machines,
 		"has_escrow": hasEscrow,
 		"backups":    list,
 	})
@@ -382,7 +426,8 @@ func (s *Server) handleCloudPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		Machine string `json:"machine"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid json")
@@ -393,7 +438,7 @@ func (s *Server) handleCloudPull(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "valid backup name required")
 		return
 	}
-	provider, cfg, err := s.buildCloudProviderForDashboard()
+	provider, cfg, err := s.buildCloudProviderForDashboard(req.Machine)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "cloud storage not configured: "+err.Error())
 		return

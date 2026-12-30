@@ -4,10 +4,13 @@
 #import <WebKit/WebKit.h>
 #include "darwin_app.h"
 
-@interface StashAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate>
+@interface StashAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler>
 @property (nonatomic, strong) NSStatusItem *statusItem;
+@property (nonatomic, strong) NSMenu *contextMenu;
 @property (nonatomic, strong) NSMenuItem *statusHeadlineItem;
 @property (nonatomic, strong) NSMenuItem *statusSubtitleItem;
+@property (nonatomic, strong) NSPopover *popover;
+@property (nonatomic, strong) WKWebView *popoverWebView;
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, copy) NSString *initialURL;
@@ -30,6 +33,7 @@ static StashAppDelegate *gDelegate = nil;
 
 	[self setupMainMenu];
 	[self setupStatusItem];
+	[self setupPopover];
 	[self setupWindow];
 
 	if (!self.startInBackground) {
@@ -49,7 +53,6 @@ static StashAppDelegate *gDelegate = nil;
 	[appMenu addItemWithTitle:@"Quit Stash" action:@selector(terminate:) keyEquivalent:@"q"];
 	[appMenuItem setSubmenu:appMenu];
 
-	// Standard Edit menu so Cmd+C / Cmd+V / Cmd+A work inside WKWebView inputs!
 	NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
 	[menubar addItem:editMenuItem];
 	NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
@@ -75,8 +78,12 @@ static StashAppDelegate *gDelegate = nil;
 	} else {
 		self.statusItem.button.title = @"Stash";
 	}
-	self.statusItem.button.toolTip = @"Stash — Mac Backup & Switch Control Center";
+	self.statusItem.button.toolTip = @"Stash — Click for Quick Actions, Right-click for Menu";
+	self.statusItem.button.target = self;
+	self.statusItem.button.action = @selector(onStatusBarClick:);
+	[self.statusItem.button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
 
+	// Right-click context menu
 	NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Stash"];
 	menu.autoenablesItems = NO;
 
@@ -89,25 +96,82 @@ static StashAppDelegate *gDelegate = nil;
 	[menu addItem:self.statusSubtitleItem];
 
 	[menu addItem:[NSMenuItem separatorItem]];
-
+	[self addMenuItem:menu title:@"Open Control Center" tag:STASH_ACTION_OPEN_OVERVIEW];
 	[self addMenuItem:menu title:@"Back Up Now (+ Git WIP)" tag:STASH_ACTION_BACKUP_NOW];
 	[self addMenuItem:menu title:@"Sync to Cloud Now" tag:STASH_ACTION_SYNC_CLOUD];
-	[self addMenuItem:menu title:@"Sync External Drives" tag:STASH_ACTION_SYNC_DRIVES];
-
-	[menu addItem:[NSMenuItem separatorItem]];
-
-	[self addMenuItem:menu title:@"Open Control Center" tag:STASH_ACTION_OPEN_OVERVIEW];
-	[self addMenuItem:menu title:@"Cloud & Auto-Backup Schedule..." tag:STASH_ACTION_OPEN_CLOUD];
-	[self addMenuItem:menu title:@"External Drives & StartOnMount..." tag:STASH_ACTION_OPEN_DRIVES];
-	[self addMenuItem:menu title:@"Restore This Mac..." tag:STASH_ACTION_OPEN_RESTORE];
-
 	[menu addItem:[NSMenuItem separatorItem]];
 
 	NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Stash" action:@selector(onQuit:) keyEquivalent:@"q"];
 	quitItem.target = self;
 	[menu addItem:quitItem];
+	self.contextMenu = menu;
+}
 
-	self.statusItem.menu = menu;
+- (void)setupPopover {
+	self.popover = [[NSPopover alloc] init];
+	self.popover.behavior = NSPopoverBehaviorTransient;
+	self.popover.animates = YES;
+	self.popover.contentSize = NSMakeSize(348, 412);
+
+	NSViewController *vc = [[NSViewController alloc] init];
+	WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+	[cfg.userContentController addScriptMessageHandler:self name:@"stashHost"];
+
+	self.popoverWebView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 348, 412) configuration:cfg];
+	self.popoverWebView.navigationDelegate = self;
+	vc.view = self.popoverWebView;
+	self.popover.contentViewController = vc;
+
+	NSString *sep = [self.initialURL containsString:@"?"] ? @"&" : @"?";
+	NSString *popURLStr = [NSString stringWithFormat:@"%@%@popover=1", self.initialURL, sep];
+	NSURL *popURL = [NSURL URLWithString:popURLStr];
+	if (popURL) {
+		[self.popoverWebView loadRequest:[NSURLRequest requestWithURL:popURL]];
+	}
+}
+
+- (void)onStatusBarClick:(id)sender {
+	NSEvent *event = [NSApp currentEvent];
+	if (event && event.type == NSEventTypeRightMouseUp) {
+		[self.popover performClose:sender];
+		[self.contextMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, self.statusItem.button.bounds.size.height + 4) inView:self.statusItem.button];
+		return;
+	}
+	if (self.popover.isShown) {
+		[self.popover performClose:sender];
+	} else {
+		[self.popoverWebView evaluateJavaScript:@"window.stashRefreshPopover && window.stashRefreshPopover();" completionHandler:nil];
+		[NSApp activateIgnoringOtherApps:YES];
+		[self.popover showRelativeToRect:self.statusItem.button.bounds ofView:self.statusItem.button preferredEdge:NSRectEdgeMinY];
+	}
+}
+
+- (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
+	if (![message.name isEqualToString:@"stashHost"] || ![message.body isKindOfClass:[NSDictionary class]]) {
+		return;
+	}
+	NSDictionary *dict = (NSDictionary *)message.body;
+	NSString *cmd = dict[@"cmd"];
+	[self.popover performClose:nil];
+
+	if ([cmd isEqualToString:@"quit"]) {
+		[NSApp terminate:nil];
+		return;
+	}
+	if ([cmd isEqualToString:@"open"]) {
+		NSString *tab = dict[@"tab"] ?: @"overview";
+		[self showWindow];
+		NSString *js = [NSString stringWithFormat:@"window.stashNavigate && window.stashNavigate('%@');", tab];
+		[self.webView evaluateJavaScript:js completionHandler:nil];
+		return;
+	}
+	if ([cmd isEqualToString:@"action"]) {
+		NSString *act = dict[@"action"] ?: @"backup";
+		[self showWindow];
+		NSString *js = [NSString stringWithFormat:@"window.stashRunQuickAction && window.stashRunQuickAction('%@');", act];
+		[self.webView evaluateJavaScript:js completionHandler:nil];
+		return;
+	}
 }
 
 - (void)addMenuItem:(NSMenu *)menu title:(NSString *)title tag:(NSInteger)tag {
@@ -126,11 +190,11 @@ static StashAppDelegate *gDelegate = nil;
 }
 
 - (void)setupWindow {
-	NSRect frame = NSMakeRect(0, 0, 1120, 740);
+	NSRect frame = NSMakeRect(0, 0, 1140, 760);
 	NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
 	self.window = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
 	self.window.title = @"Stash";
-	self.window.minSize = NSMakeSize(860, 560);
+	self.window.minSize = NSMakeSize(880, 580);
 	self.window.releasedWhenClosed = NO;
 	self.window.delegate = self;
 	[self.window center];
@@ -153,7 +217,6 @@ static StashAppDelegate *gDelegate = nil;
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
-	// Hide window so Stash keeps running quietly in the macOS menu bar.
 	[sender orderOut:nil];
 	return NO;
 }
@@ -216,6 +279,9 @@ void stash_app_update_status(const char *headline, const char *subtitle) {
 		if (gDelegate.statusSubtitleItem) {
 			gDelegate.statusSubtitleItem.title = s;
 		}
+		if (gDelegate.popover && gDelegate.popover.isShown) {
+			[gDelegate.popoverWebView evaluateJavaScript:@"window.stashRefreshPopover && window.stashRefreshPopover();" completionHandler:nil];
+		}
 	});
 }
 
@@ -223,6 +289,7 @@ void stash_app_show_tab(const char *tabName) {
 	NSString *tab = tabName ? [NSString stringWithUTF8String:tabName] : @"overview";
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (!gDelegate) return;
+		[gDelegate.popover performClose:nil];
 		[gDelegate showWindow];
 		NSString *js = [NSString stringWithFormat:@"window.stashNavigate && window.stashNavigate('%@');", tab];
 		[gDelegate.webView evaluateJavaScript:js completionHandler:nil];
@@ -233,6 +300,7 @@ void stash_app_trigger_js(const char *jsCode) {
 	NSString *js = jsCode ? [NSString stringWithUTF8String:jsCode] : @"";
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (!gDelegate) return;
+		[gDelegate.popover performClose:nil];
 		[gDelegate showWindow];
 		[gDelegate.webView evaluateJavaScript:js completionHandler:nil];
 	});

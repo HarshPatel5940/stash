@@ -69,6 +69,10 @@ release:
   draft: false
   prerelease: auto
   name_template: "{{.ProjectName}} v{{.Version}}"
+  extra_files:
+    - glob: ./dist-app/Stash_*.dmg
+    - glob: ./dist-app/Stash_*.app.zip
+    - glob: ./dist-app/Stash_*_checksums.txt
   header: |
     ## 📦 Stash v{{.Version}}
 

@@ -54,33 +54,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: v2.4.8
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-
-  release-macos-app:
-    name: Build & Publish Stash.app / DMG
-    runs-on: macos-latest
-    needs: release
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Build universal Stash.app and DMG
+      - name: Build universal Stash.app and DMG (before immutable release publish)
         env:
           APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
           APPLE_NOTARY_KEYCHAIN_PROFILE: ${{ secrets.APPLE_NOTARY_KEYCHAIN_PROFILE }}
@@ -89,13 +63,11 @@ jobs:
           chmod +x scripts/build-macos-app.sh
           ./scripts/build-macos-app.sh --universal --dmg --version "$VERSION" --out-dir dist-app
 
-      - name: Attach Stash.dmg and Stash.app.zip to GitHub Release
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: v2.4.8
+          args: release --clean
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          gh release upload "${GITHUB_REF_NAME}" \
-            "dist-app/Stash_${VERSION}_darwin_universal.dmg" \
-            "dist-app/Stash_${VERSION}_darwin_universal.app.zip" \
-            "dist-app/Stash_${VERSION}_macos_app_checksums.txt" \
-            --clobber
+          GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

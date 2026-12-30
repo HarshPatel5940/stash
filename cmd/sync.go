@@ -107,10 +107,14 @@ func buildCloudProvider(cfg *config.Config, overrides cloud.Config) (cloud.Provi
 	machinePrefix := false
 
 	if cfg != nil && cfg.Cloud != nil {
+		if cfg.Cloud.Provider != "" {
+			cloudCfg.Provider = cfg.Cloud.Provider
+		}
 		cloudCfg.Preset = cfg.Cloud.Preset
 		cloudCfg.Bucket = cfg.Cloud.Bucket
 		cloudCfg.Region = cfg.Cloud.Region
 		cloudCfg.Endpoint = cfg.Cloud.Endpoint
+		cloudCfg.BasePrefix = cfg.Cloud.Prefix
 		cloudCfg.Prefix = cfg.Cloud.Prefix
 		machinePrefix = cfg.Cloud.MachinePrefix
 		if cfg.Cloud.KeychainAccount != "" {
@@ -131,7 +135,17 @@ func buildCloudProvider(cfg *config.Config, overrides cloud.Config) (cloud.Provi
 		cloudCfg.Endpoint = overrides.Endpoint
 	}
 	if overrides.Prefix != "" {
+		cloudCfg.BasePrefix = overrides.Prefix
 		cloudCfg.Prefix = overrides.Prefix
+	}
+	if cloudCfg.Preset == "icloud" || cloudCfg.Preset == "folder" || cloudCfg.Provider == "folder" {
+		cloudCfg.Provider = "folder"
+		if cloudCfg.Bucket == "" {
+			cloudCfg.Bucket = cloud.DefaultICloudDir()
+		}
+		if cloudCfg.Region == "" {
+			cloudCfg.Region = "local"
+		}
 	}
 	if cloudCfg.Region == "" && cloudCfg.Preset != "" {
 		cloudCfg.Region = cloud.LookupPreset(cloudCfg.Preset).DefaultRegion
@@ -139,7 +153,7 @@ func buildCloudProvider(cfg *config.Config, overrides cloud.Config) (cloud.Provi
 	if cloudCfg.Bucket == "" {
 		return nil, fmt.Errorf("bucket not configured (use 'stash sync setup' or --bucket)")
 	}
-	if cloudCfg.Region == "" {
+	if cloudCfg.Provider != "folder" && cloudCfg.Region == "" {
 		return nil, fmt.Errorf("region not configured (use 'stash sync setup' or --region)")
 	}
 	cloudCfg.Prefix = cloud.BuildMachinePrefix(cloudCfg.Prefix, machinePrefix, "")
@@ -199,9 +213,16 @@ func runSyncSetup(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 	preset := cloud.LookupPreset(syncPreset)
+	providerType := "s3"
 	bucket := strings.TrimSpace(syncBucket)
+	if preset.ID == "icloud" {
+		providerType = "folder"
+		if bucket == "" {
+			bucket = cloud.DefaultICloudDir()
+		}
+	}
 	if bucket == "" {
-		return fmt.Errorf("--bucket is required (e.g. stash sync setup --preset r2 --bucket my-backups --endpoint ... --access-key ... --secret-key ...)")
+		return fmt.Errorf("--bucket is required (or use --preset icloud for zero-config iCloud Drive)")
 	}
 	region := strings.TrimSpace(syncRegion)
 	if region == "" {
@@ -213,7 +234,7 @@ func runSyncSetup(cmd *cobra.Command, args []string) error {
 	}
 
 	account := keychain.DefaultAccount
-	if syncAccessKey != "" || syncSecretKey != "" {
+	if providerType != "folder" && (syncAccessKey != "" || syncSecretKey != "") {
 		if err := keychain.SaveCloudCredentials(nil, account, keychain.CloudCredentials{
 			AccessKeyID:     strings.TrimSpace(syncAccessKey),
 			SecretAccessKey: strings.TrimSpace(syncSecretKey),
@@ -225,7 +246,7 @@ func runSyncSetup(cmd *cobra.Command, args []string) error {
 
 	cfg.Cloud = &config.CloudConfig{
 		Enabled:         true,
-		Provider:        "s3",
+		Provider:        providerType,
 		Preset:          preset.ID,
 		Bucket:          bucket,
 		Region:          region,

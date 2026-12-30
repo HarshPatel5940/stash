@@ -15,9 +15,17 @@ type ProviderPreset struct {
 	HelpText            string `json:"help_text"`
 }
 
-// Presets returns supported S3-compatible provider presets for CLI and UI wizards.
+// Presets returns supported cloud provider presets for CLI and UI wizards.
 func Presets() []ProviderPreset {
 	return []ProviderPreset{
+		{
+			ID:                  "icloud",
+			Name:                "iCloud Drive",
+			DefaultRegion:       "local",
+			EndpointPlaceholder: DefaultICloudDir(),
+			EndpointRequired:    false,
+			HelpText:            "Zero API keys or buckets. Encrypted .tar.gz.age backups sync automatically via Apple iCloud Drive.",
+		},
 		{
 			ID:                  "r2",
 			Name:                "Cloudflare R2",

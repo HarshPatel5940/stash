@@ -1,7 +1,8 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
+  const IS_POPOVER = params.get("popover") === "1";
   const TOKEN = params.get("token") || "";
-  if (TOKEN) {
+  if (TOKEN && !IS_POPOVER) {
     try { window.history.replaceState({}, document.title, "/"); } catch (_) {}
   }
 
@@ -127,13 +128,69 @@
     tabs.forEach((t) => delete tabLoadedAt[t]);
   }
 
-  // Expose hooks for native Stash.app macOS Menu Bar actions
+  // Expose hooks for native Stash.app macOS Menu Bar / NSPopover actions
   window.stashNavigate = (tab) => switchTab(tab);
   window.stashRunQuickAction = (action) => {
-    if (action === "backup") runJob({ action: "backup", vault_wip: true });
+    if (action === "autopilot") runAutopilot();
+    else if (action === "backup") runJob({ action: "backup", vault_wip: true });
     else if (action === "cloud-sync") runJob({ action: "cloud-sync" }, () => loadCloudAndSchedule(true));
     else if (action === "drive-sync") runJob({ action: "drive-sync", verify: true }, () => loadDrives(true));
+    else if (action === "clean-caches") {
+      switchTab("bloat");
+      setTimeout(() => $("btn-clean-safe-caches")?.click(), 200);
+    }
   };
+
+  async function runAutopilot() {
+    setDrawerOpen(true);
+    $("terminal-output").textContent = "";
+    $("job-status-dot").className = "status-dot running";
+    $("job-title").textContent = "Make Mac Wipe-Safe Autopilot";
+    $("job-subtitle").textContent = "Running end-to-end protection...";
+    try {
+      const r = await api("/api/autopilot/run", { method: "POST" });
+      streamJobByID(r.job_id, r.title, () => {
+        loadOverview(true);
+        loadDrift(true);
+      });
+    } catch (err) {
+      $("job-status-dot").className = "status-dot err";
+      $("job-subtitle").textContent = err.message;
+      toast("Autopilot error: " + err.message, "err");
+    }
+  }
+
+  async function loadDrift(force = false) {
+    const el = $("drift-metrics");
+    if (!el) return;
+    try {
+      const d = await api(withRefresh("/api/drift", force));
+      if (!d.has_backup) {
+        el.innerHTML = `<span class="drift-metric">No backup yet — create your first encrypted snapshot to start tracking drift.</span>`;
+        return;
+      }
+      const items = [
+        `<span class="drift-metric">Last backup <strong>${esc(d.last_backup_age)}</strong></span>`,
+        `<span class="drift-metric"><strong>${d.modified_dotfiles || 0}</strong> edited dotfiles</span>`,
+        `<span class="drift-metric"><strong>${d.dirty_repos || 0}</strong> dirty repos</span>`,
+        `<span class="drift-metric"><strong>${d.unpushed_repos || 0}</strong> unpushed repos</span>`,
+        `<span class="drift-metric"><strong>${d.brew_formulae || 0}</strong> brews / <strong>${d.brew_casks || 0}</strong> casks</span>`
+      ];
+      el.innerHTML = items.join("");
+    } catch (_) {}
+  }
+
+  async function checkUpdates() {
+    try {
+      const u = await api("/api/system/update-check");
+      const pill = $("update-pill");
+      if (pill && u.update_available && u.release_url) {
+        pill.textContent = `Update v${u.latest_version}`;
+        pill.href = u.release_url;
+        pill.hidden = false;
+      }
+    } catch (_) {}
+  }
 
   // Background prefetcher: warms all other tabs right after initial paint so first click on ANY tab is 0ms!
   function prefetchAllTabsInBackground() {
@@ -688,12 +745,31 @@
       if (snaps.length > 0) {
         alertEl.hidden = false;
         alertEl.innerHTML = `
-          <div><strong>${snaps.length} APFS Local Snapshot(s) detected</strong> — often 50–150 GB of invisible macOS "System Data"! Run: <code>sudo tmutil deletelocalsnapshots /</code></div>
-          <button class="btn btn-xs btn-secondary" id="btn-copy-apfs">Copy Command</button>
+          <div><strong>${snaps.length} APFS Local Snapshot(s) detected</strong> — often 50–150 GB of invisible macOS "System Data".</div>
+          <div class="btn-row">
+            <button class="btn btn-xs btn-primary" id="btn-thin-apfs">Thin snapshots now</button>
+            <button class="btn btn-xs btn-secondary" id="btn-copy-apfs">Copy command</button>
+          </div>
         `;
+        $("btn-thin-apfs").addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "Thinning...";
+          try {
+            await api("/api/bloat/thin-apfs", { method: "POST" });
+            toast("APFS local snapshots thinned");
+            loadBloat(true);
+            loadOverview(true, true);
+          } catch (err) {
+            toast(err.message, "err");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Thin snapshots now";
+          }
+        });
         $("btn-copy-apfs").addEventListener("click", () => {
           navigator.clipboard?.writeText("sudo tmutil deletelocalsnapshots /");
-          toast("Copied APFS reclaim command!");
+          toast("Copied APFS reclaim command");
         });
       } else {
         alertEl.hidden = true;
@@ -1081,19 +1157,36 @@
   }
 
   let cloudPresetsCache = [];
+  let icloudDefaultPath = "";
 
   function selectCloudPreset(id, fillDefaults = false) {
     $("cloud-preset").value = id;
     document.querySelectorAll("#cloud-preset-grid .preset-card").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.preset === id);
     });
+    const isFolder = id === "icloud" || id === "folder";
+    $("cloud-bucket-label").textContent = isFolder ? "Synced Folder Path (iCloud Drive / Dropbox)" : "Bucket Name";
+    $("cloud-region-group").hidden = isFolder;
+    $("cloud-endpoint-row").hidden = isFolder;
+    $("cloud-creds-row").hidden = isFolder;
+
     const p = cloudPresetsCache.find((x) => x.id === id);
     if (p) {
       $("cloud-preset-help").textContent = p.help_text || "";
-      if (p.endpoint_placeholder) $("cloud-endpoint").placeholder = p.endpoint_placeholder;
-      else $("cloud-endpoint").placeholder = "Leave blank for AWS S3";
-      if (fillDefaults && p.default_region) {
-        $("cloud-region").value = p.default_region;
+      if (isFolder) {
+        $("cloud-bucket").placeholder = icloudDefaultPath || "~/Library/Mobile Documents/com~apple~CloudDocs/StashBackups";
+        if (fillDefaults && icloudDefaultPath) {
+          $("cloud-bucket").value = icloudDefaultPath;
+          $("cloud-region").value = "local";
+          $("cloud-endpoint").value = "";
+        }
+      } else {
+        $("cloud-bucket").placeholder = "my-mac-stash";
+        if (p.endpoint_placeholder) $("cloud-endpoint").placeholder = p.endpoint_placeholder;
+        else $("cloud-endpoint").placeholder = "Leave blank for AWS S3";
+        if (fillDefaults && p.default_region) {
+          $("cloud-region").value = p.default_region;
+        }
       }
     }
   }
@@ -1110,9 +1203,11 @@
       const [c, s] = await Promise.all([api("/api/cloud"), api("/api/schedule")]);
       tabLoadedAt.cloud = Date.now();
       cloudPresetsCache = c.presets || [];
+      icloudDefaultPath = c.icloud_default_path || "";
       const cc = c.cloud || {};
-      selectCloudPreset(cc.preset || "r2", false);
-      $("cloud-bucket").value = cc.bucket || "";
+      const preset = cc.preset || (cc.provider === "folder" ? "icloud" : "r2");
+      selectCloudPreset(preset, false);
+      $("cloud-bucket").value = cc.bucket || (preset === "icloud" ? icloudDefaultPath : "");
       $("cloud-region").value = cc.region || "auto";
       $("cloud-endpoint").value = cc.endpoint || "";
       $("cloud-prefix").value = cc.prefix || "";
@@ -1122,8 +1217,13 @@
       $("cloud-sync-escrow").checked = cc.sync_escrow !== false;
       $("cloud-prefix-preview").textContent = c.effective_prefix ? `Path prefix: ${c.effective_prefix}/` : "";
       const cp = $("cloud-cred-pill");
-      cp.textContent = c.has_credentials ? "Keychain: Saved ✓" : "Keychain: Not Set";
-      cp.className = "pill " + (c.has_credentials ? "ok" : "warn");
+      if (preset === "icloud" || cc.provider === "folder") {
+        cp.textContent = c.icloud_available ? "iCloud Drive: Ready" : "Folder Sync";
+        cp.className = "pill " + (c.icloud_available ? "ok" : "info");
+      } else {
+        cp.textContent = c.has_credentials ? "Keychain: Saved" : "Keychain: Not Set";
+        cp.className = "pill " + (c.has_credentials ? "ok" : "warn");
+      }
 
       const sc = s.schedule || {};
       $("sched-enabled").checked = !!s.daemon_installed;
@@ -1139,7 +1239,7 @@
       const pp = $("sched-power-pill");
       if (pw.known) {
         const src = pw.on_ac ? "AC Power" : "Battery";
-        pp.textContent = `${src} · ${pw.battery_percent}%${pw.low_power_mode ? " (Low Power)" : ""}`;
+        pp.textContent = `${src} ${pw.battery_percent}%${pw.low_power_mode ? " (Low Power)" : ""}`;
         pp.className = "pill " + (pw.on_ac ? "ok" : pw.low_power_mode ? "warn" : "info");
       } else {
         pp.textContent = "Power: Desktop";
@@ -1150,7 +1250,7 @@
       if (st.last_success) parts.push("Last backup: " + new Date(st.last_success).toLocaleString());
       if (st.deferred_reason) parts.push(st.deferred_reason);
       if (st.last_error) parts.push("Error: " + st.last_error);
-      $("sched-status-note").textContent = parts.join(" • ") || "Ready for scheduled runs.";
+      $("sched-status-note").textContent = parts.join(" — ") || "Ready for scheduled runs.";
     } catch (err) {
       if (!silent) toast("Cloud/Schedule error: " + err.message, "err");
     }
@@ -1158,12 +1258,28 @@
 
   async function loadCloudBackups() {
     const tbody = $("cloud-backups-tbody");
-    tbody.innerHTML = `<tr><td colspan="4" class="muted">Fetching backups from cloud bucket...</td></tr>`;
+    const machineSel = $("cloud-machine-select");
+    const machine = machineSel ? machineSel.value : "";
+    tbody.innerHTML = `<tr><td colspan="4" class="muted">Fetching backups from cloud destination...</td></tr>`;
     try {
-      const d = await api("/api/cloud/backups");
+      const qs = machine ? `?machine=${encodeURIComponent(machine)}` : "";
+      const d = await api("/api/cloud/backups" + qs);
       $("cloud-escrow-pill").hidden = !d.has_escrow;
+
+      if (machineSel && Array.isArray(d.machines) && d.machines.length > 0) {
+        const prev = machineSel.value;
+        machineSel.innerHTML = `<option value="">This Mac (default)</option>`;
+        d.machines.forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m;
+          opt.textContent = "Mac: " + m;
+          machineSel.appendChild(opt);
+        });
+        machineSel.value = prev;
+      }
+
       if (!d.configured) {
-        tbody.innerHTML = `<tr><td colspan="4" class="muted">Save your bucket settings above first.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="4" class="muted">Save your cloud destination settings above first.</td></tr>`;
         return;
       }
       const list = d.backups || [];
@@ -1185,8 +1301,8 @@
           btn.disabled = true;
           btn.textContent = "Downloading...";
           try {
-            const r = await api("/api/cloud/pull", { method: "POST", body: { name: b.name } });
-            toast(`Downloaded ${r.name}${r.escrow_pulled ? " + stash-key.age" : ""}! Ready to restore.`);
+            const r = await api("/api/cloud/pull", { method: "POST", body: { name: b.name, machine } });
+            toast(`Downloaded ${r.name}${r.escrow_pulled ? " + stash-key.age" : ""} — ready to restore`);
             loadBackups(true, true);
             switchTab("backups");
           } catch (err) {
@@ -1205,10 +1321,19 @@
 
   async function loadSettings(force = false, silent = false) {
     try {
-      const d = await api("/api/system");
+      const [d, sc] = await Promise.all([api("/api/system"), api("/api/config/scope")]);
       tabLoadedAt.settings = Date.now();
       $("sys-login-item").checked = !!d.launch_at_login;
       $("sys-cli-path").textContent = "Resolved CLI: " + (d.cli_path || "stash");
+
+      $("scope-keep-count").value = sc.keep_count || 5;
+      $("scope-auto-cleanup").checked = sc.auto_cleanup !== false;
+      $("scope-macos-defaults").checked = sc.macos_defaults !== false;
+      $("scope-dev-configs").checked = sc.dev_configs !== false;
+      $("scope-browsers").checked = !!sc.browsers;
+      $("scope-secret-dirs").value = (sc.secret_dirs || []).join(", ");
+      $("scope-git-dirs").value = (sc.git_search_dirs || []).join(", ");
+      $("scope-extra-dotfiles").value = (sc.additional_dotfiles || []).join(", ");
     } catch (err) {
       if (!silent) toast("Settings error: " + err.message, "err");
     }
@@ -1480,6 +1605,173 @@
     toast("Copied sanitized debug log to clipboard!");
   });
 
-  // Initial load + non-blocking background prefetch of all tabs!
-  loadOverview(false).then(prefetchAllTabsInBackground);
+  // Wire new flagship UX actions
+  $("btn-autopilot-run")?.addEventListener("click", runAutopilot);
+  $("btn-drift-backup")?.addEventListener("click", () => runJob({ action: "backup", vault_wip: true }));
+  $("cloud-machine-select")?.addEventListener("change", loadCloudBackups);
+
+  async function enableTouchIDSudo(ev) {
+    const btn = ev.currentTarget;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Authorizing...";
+    try {
+      const r = await api("/api/system/touchid-sudo", { method: "POST" });
+      toast(r.already_enabled ? "Touch ID for sudo is already enabled" : "Touch ID for sudo enabled");
+      loadFinish(true, true);
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+  $("btn-enable-touchid-sudo")?.addEventListener("click", enableTouchIDSudo);
+  $("btn-sys-touchid")?.addEventListener("click", enableTouchIDSudo);
+
+  $("btn-scope-save")?.addEventListener("click", async () => {
+    const splitCSV = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+    try {
+      await api("/api/config/scope", {
+        method: "POST",
+        body: {
+          keep_count: parseInt($("scope-keep-count").value, 10) || 5,
+          auto_cleanup: $("scope-auto-cleanup").checked,
+          macos_defaults: $("scope-macos-defaults").checked,
+          dev_configs: $("scope-dev-configs").checked,
+          browsers: $("scope-browsers").checked,
+          secret_dirs: splitCSV($("scope-secret-dirs").value),
+          git_search_dirs: splitCSV($("scope-git-dirs").value),
+          additional_dotfiles: splitCSV($("scope-extra-dotfiles").value)
+        }
+      });
+      toast("Backup scope saved to ~/.stash.yaml");
+      loadOverview(true, true);
+    } catch (err) {
+      toast("Scope save failed: " + err.message, "err");
+    }
+  });
+
+  // Global Cmd+K Command Palette
+  const CMDK_ITEMS = [
+    { title: "Make Mac Wipe-Safe (Autopilot)", cat: "Action", run: () => runAutopilot() },
+    { title: "Back Up Now (+ Git WIP)", cat: "Action", run: () => runJob({ action: "backup", vault_wip: true }) },
+    { title: "Verify Latest Backup", cat: "Action", run: () => runJob({ action: "verify", backup: "1" }) },
+    { title: "Sync Backups to Cloud", cat: "Cloud", run: () => runJob({ action: "cloud-sync" }) },
+    { title: "Push All Unpushed Git Repos", cat: "Git", run: () => { switchTab("git"); runGitQuickAction("push_all", ""); } },
+    { title: "Clean Safe Dev Caches (npm, pnpm, brew, go)", cat: "Disk", run: () => { switchTab("bloat"); setTimeout(() => $("btn-clean-safe-caches")?.click(), 120); } },
+    { title: "Clean npm Cache", cat: "Disk", run: async () => { try { await api("/api/bloat/clean", { method: "POST", body: { id: "npm-cache" } }); toast("Cleaned npm cache"); loadBloat(true, true); } catch (e) { toast(e.message, "err"); } } },
+    { title: "Enable Touch ID for sudo", cat: "macOS", run: () => $("btn-sys-touchid")?.click() },
+    { title: "Configure iCloud Drive Auto-Backup", cat: "Cloud", run: () => { switchTab("cloud"); selectCloudPreset("icloud", true); } },
+    { title: "Go to Overview", cat: "Tab", run: () => switchTab("overview") },
+    { title: "Go to Backups & Restore", cat: "Tab", run: () => switchTab("backups") },
+    { title: "Go to Disk Space", cat: "Tab", run: () => switchTab("bloat") },
+    { title: "Go to Git Repos", cat: "Tab", run: () => switchTab("git") },
+    { title: "Go to Cloud & Schedule", cat: "Tab", run: () => switchTab("cloud") },
+    { title: "Go to External Drives", cat: "Tab", run: () => switchTab("drives") },
+    { title: "Go to Recovery Key", cat: "Tab", run: () => switchTab("key") },
+    { title: "Go to After Restore", cat: "Tab", run: () => switchTab("finish") },
+    { title: "Go to Settings & Backup Scope", cat: "Tab", run: () => switchTab("settings") },
+    { title: "Go to Logs", cat: "Tab", run: () => switchTab("logs") },
+    { title: "Switch Theme: Light (Bone)", cat: "Theme", run: () => applyTheme("light") },
+    { title: "Switch Theme: Dark (Obsidian)", cat: "Theme", run: () => applyTheme("dark") },
+    { title: "Switch Theme: Dusk (Slate & Periwinkle)", cat: "Theme", run: () => applyTheme("dusk") },
+    { title: "Switch Theme: Auto (Follow macOS)", cat: "Theme", run: () => applyTheme("auto") }
+  ];
+
+  let cmdkFiltered = CMDK_ITEMS;
+  let cmdkIdx = 0;
+
+  function openCmdK() {
+    const bd = $("cmdk-backdrop");
+    if (!bd) return;
+    bd.hidden = false;
+    const inp = $("cmdk-input");
+    inp.value = "";
+    cmdkIdx = 0;
+    renderCmdK("");
+    setTimeout(() => inp.focus(), 20);
+  }
+  function closeCmdK() {
+    const bd = $("cmdk-backdrop");
+    if (bd) bd.hidden = true;
+  }
+  function renderCmdK(q) {
+    const needle = q.trim().toLowerCase();
+    cmdkFiltered = needle
+      ? CMDK_ITEMS.filter((it) => it.title.toLowerCase().includes(needle) || it.cat.toLowerCase().includes(needle))
+      : CMDK_ITEMS;
+    if (cmdkIdx >= cmdkFiltered.length) cmdkIdx = 0;
+    const list = $("cmdk-list");
+    list.innerHTML = "";
+    cmdkFiltered.forEach((it, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cmdk-item" + (idx === cmdkIdx ? " active" : "");
+      btn.innerHTML = `<span>${esc(it.title)}</span><span class="cmdk-cat">${esc(it.cat)}</span>`;
+      btn.addEventListener("click", () => { closeCmdK(); it.run(); });
+      list.appendChild(btn);
+    });
+  }
+  $("btn-cmdk")?.addEventListener("click", openCmdK);
+  $("cmdk-backdrop")?.addEventListener("click", (ev) => { if (ev.target === $("cmdk-backdrop")) closeCmdK(); });
+  $("cmdk-input")?.addEventListener("input", (ev) => { cmdkIdx = 0; renderCmdK(ev.target.value); });
+  document.addEventListener("keydown", (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      if ($("cmdk-backdrop")?.hidden) openCmdK();
+      else closeCmdK();
+      return;
+    }
+    if (!$("cmdk-backdrop")?.hidden) {
+      if (ev.key === "Escape") { closeCmdK(); }
+      else if (ev.key === "ArrowDown") { ev.preventDefault(); cmdkIdx = (cmdkIdx + 1) % Math.max(cmdkFiltered.length, 1); renderCmdK($("cmdk-input").value); }
+      else if (ev.key === "ArrowUp") { ev.preventDefault(); cmdkIdx = (cmdkIdx - 1 + Math.max(cmdkFiltered.length, 1)) % Math.max(cmdkFiltered.length, 1); renderCmdK($("cmdk-input").value); }
+      else if (ev.key === "Enter" && cmdkFiltered[cmdkIdx]) { ev.preventDefault(); const it = cmdkFiltered[cmdkIdx]; closeCmdK(); it.run(); }
+    }
+  });
+
+  // Native macOS Menu Bar NSPopover mode (?popover=1)
+  function postToHost(msg) {
+    try {
+      window.webkit?.messageHandlers?.stashHost?.postMessage(msg);
+    } catch (_) {}
+  }
+
+  async function refreshPopover() {
+    try {
+      const d = await api("/api/overview");
+      const score = Math.max(0, Math.min(100, d.readiness_score || 0));
+      const circ = 150.8;
+      const ring = $("pop-ring-fg");
+      if (ring) {
+        ring.style.strokeDashoffset = (circ * (1 - score / 100)).toFixed(1);
+        ring.style.stroke = score >= 90 ? "var(--ok)" : score >= 65 ? "var(--warn)" : "var(--danger)";
+      }
+      $("pop-score").textContent = score + "%";
+      $("pop-headline").textContent = score >= 90 ? "Safe to switch Macs" : score >= 65 ? "Almost ready" : "Attention needed";
+      $("pop-sub").textContent = d.latest_backup ? `Last backup ${d.latest_backup.age}` : "No backup created yet";
+      $("pop-host").textContent = d.hostname || "Stash";
+      $("pop-cloud-meta").textContent = d.cloud_enabled ? (d.cloud_preset === "icloud" ? "iCloud" : "Cloud") : "Set up";
+    } catch (_) {}
+  }
+  window.stashRefreshPopover = refreshPopover;
+
+  if (IS_POPOVER) {
+    document.body.classList.add("popover-mode");
+    refreshPopover();
+    document.querySelectorAll("[data-pop-action]").forEach((btn) => {
+      btn.addEventListener("click", () => postToHost({ cmd: "action", action: btn.dataset.popAction }));
+    });
+    document.querySelectorAll("[data-pop-open]").forEach((btn) => {
+      btn.addEventListener("click", () => postToHost({ cmd: "open", tab: btn.dataset.popOpen }));
+    });
+    $("pop-quit-btn")?.addEventListener("click", () => postToHost({ cmd: "quit" }));
+  } else {
+    loadOverview(false).then(() => {
+      loadDrift(false);
+      checkUpdates();
+      prefetchAllTabsInBackground();
+    });
+  }
 })();

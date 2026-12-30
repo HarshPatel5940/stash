@@ -18,12 +18,13 @@ import (
 
 // S3Provider implements Provider interface for S3-compatible storage
 type S3Provider struct {
-	client   *s3.Client
-	uploader *manager.Uploader
-	bucket   string
-	prefix   string
-	endpoint string
-	preset   string
+	client     *s3.Client
+	uploader   *manager.Uploader
+	bucket     string
+	basePrefix string
+	prefix     string
+	endpoint   string
+	preset     string
 }
 
 // NewS3Provider creates a new S3 provider
@@ -72,12 +73,13 @@ func NewS3Provider(cfg Config) (*S3Provider, error) {
 	uploader := manager.NewUploader(client)
 
 	return &S3Provider{
-		client:   client,
-		uploader: uploader,
-		bucket:   cfg.Bucket,
-		prefix:   cfg.Prefix,
-		endpoint: cfg.Endpoint,
-		preset:   cfg.Preset,
+		client:     client,
+		uploader:   uploader,
+		bucket:     cfg.Bucket,
+		basePrefix: strings.Trim(strings.TrimSpace(cfg.BasePrefix), "/"),
+		prefix:     cfg.Prefix,
+		endpoint:   cfg.Endpoint,
+		preset:     cfg.Preset,
 	}, nil
 }
 
@@ -206,6 +208,39 @@ func (p *S3Provider) List(prefix string) ([]BackupEntry, error) {
 	}
 
 	return entries, nil
+}
+
+// ListMachines discovers per-Mac prefix folders in the bucket using S3 CommonPrefixes.
+func (p *S3Provider) ListMachines(ctx context.Context) ([]string, error) {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+	}
+	base := strings.Trim(p.basePrefix, "/")
+	if base != "" {
+		base += "/"
+	}
+	out, err := p.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket:    aws.String(p.bucket),
+		Prefix:    aws.String(base),
+		Delimiter: aws.String("/"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	var machines []string
+	for _, cp := range out.CommonPrefixes {
+		if cp.Prefix == nil {
+			continue
+		}
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(*cp.Prefix, base), "/")
+		if trimmed != "" {
+			machines = append(machines, trimmed)
+		}
+	}
+	sort.Strings(machines)
+	return machines, nil
 }
 
 // Prune removes the oldest remote backups exceeding keepCount. Never deletes stash-key.age.
