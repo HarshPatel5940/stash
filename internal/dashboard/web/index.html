@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -25,35 +25,59 @@
 
       <nav class="nav">
         <button class="nav-item active" data-tab="overview">
-          <span class="nav-dot"></span><span>Overview</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span>Overview</span>
         </button>
         <button class="nav-item" data-tab="backups">
-          <span class="nav-dot"></span><span>Backups &amp; Restore</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+          <span>Backups &amp; Restore</span>
           <span class="nav-badge" id="badge-backups">0</span>
         </button>
         <button class="nav-item" data-tab="bloat">
-          <span class="nav-dot"></span><span>Disk Space</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8"/><ellipse cx="12" cy="12" rx="9" ry="3"/><path d="M3 16c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
+          <span>Disk Space</span>
         </button>
         <button class="nav-item" data-tab="git">
-          <span class="nav-dot"></span><span>Git Repos</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+          <span>Git Repos</span>
           <span class="nav-badge warn" id="badge-git" hidden>0</span>
         </button>
+        <div class="nav-sep"></div>
+        <button class="nav-item" data-tab="cloud">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          <span>Cloud &amp; Schedule</span>
+        </button>
         <button class="nav-item" data-tab="drives">
-          <span class="nav-dot"></span><span>Drives</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 17h.01"/><path d="M10 17h.01"/><path d="M5.45 5.11 2 13h20l-3.45-7.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/></svg>
+          <span>Drives</span>
           <span class="nav-badge ok" id="badge-drives" hidden>0</span>
         </button>
         <button class="nav-item" data-tab="key">
-          <span class="nav-dot"></span><span>Recovery Key</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
+          <span>Recovery Key</span>
         </button>
+        <div class="nav-sep"></div>
         <button class="nav-item" data-tab="finish">
-          <span class="nav-dot"></span><span>After Restore</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>After Restore</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Settings</span>
         </button>
         <button class="nav-item" data-tab="logs">
-          <span class="nav-dot"></span><span>Logs</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+          <span>Logs</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
+        <div class="theme-switcher" id="theme-switcher" role="group" aria-label="Appearance theme">
+          <button type="button" class="theme-btn active" data-theme-choice="light">Light</button>
+          <button type="button" class="theme-btn" data-theme-choice="auto">Auto</button>
+          <button type="button" class="theme-btn" data-theme-choice="dark">Dark</button>
+          <button type="button" class="theme-btn" data-theme-choice="dusk">Dusk</button>
+        </div>
         <label class="toggle-row">
           <input type="checkbox" id="global-debug-toggle" checked />
           <span>Save <code>--debug</code> logs</span>
@@ -79,6 +103,20 @@
       <div class="content-scroll">
         <!-- TAB: OVERVIEW -->
         <section class="tab-panel active" id="tab-overview">
+          <div class="card onboarding-card" id="onboarding-banner" hidden>
+            <div class="card-header-row" style="margin-bottom:6px">
+              <div>
+                <h3>Welcome to Stash — Switch Macs Anytime</h3>
+                <p class="muted">Initialize your encryption key + minimal macOS helpers (Homebrew, <code>mas</code>, <code>dockutil</code>, <code>terminal-notifier</code> — never VS Code) or restore an existing backup onto this new Mac.</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary btn-sm" id="btn-onboard-init">Initialize This Mac</button>
+                <button class="btn btn-secondary btn-sm" id="btn-onboard-deps">Install Minimal Helpers</button>
+                <button class="btn btn-ghost btn-sm" data-jump="cloud">Restore from Cloud →</button>
+              </div>
+            </div>
+          </div>
+
           <div class="hero-grid">
             <div class="card readiness-card">
               <div class="ring-wrap">
@@ -119,27 +157,32 @@
             </div>
           </div>
 
-          <div class="kpi-grid">
-            <div class="card kpi-card" data-jump="backups">
-              <div class="kpi-label">Latest Backup</div>
-              <div class="kpi-value" id="kpi-backup">None</div>
-              <div class="kpi-sub" id="kpi-backup-sub">Open to create or verify</div>
-            </div>
-            <div class="card kpi-card" data-jump="git">
-              <div class="kpi-label">Git Repos</div>
-              <div class="kpi-value" id="kpi-git">--</div>
-              <div class="kpi-sub" id="kpi-git-sub">Scanning repos</div>
-            </div>
-            <div class="card kpi-card" data-jump="drives">
-              <div class="kpi-label">External Drives</div>
-              <div class="kpi-value" id="kpi-drives">--</div>
-              <div class="kpi-sub" id="kpi-drives-sub">Syncs when plugged in</div>
-            </div>
-            <div class="card kpi-card" data-jump="key">
-              <div class="kpi-label">Recovery Key</div>
-              <div class="kpi-value" id="kpi-key">--</div>
-              <div class="kpi-sub" id="kpi-key-sub">age encryption</div>
-            </div>
+          <div class="tally-strip">
+            <button type="button" class="tally-cell" data-jump="backups">
+              <span class="tally-label">Latest backup</span>
+              <span class="tally-value" id="kpi-backup">None</span>
+              <span class="tally-sub" id="kpi-backup-sub">Open to create or verify</span>
+            </button>
+            <button type="button" class="tally-cell" data-jump="cloud">
+              <span class="tally-label">Cloud &amp; schedule</span>
+              <span class="tally-value" id="kpi-cloud">Off</span>
+              <span class="tally-sub" id="kpi-cloud-sub">Set up R2, B2, or S3</span>
+            </button>
+            <button type="button" class="tally-cell" data-jump="git">
+              <span class="tally-label">Git repos</span>
+              <span class="tally-value" id="kpi-git">--</span>
+              <span class="tally-sub" id="kpi-git-sub">Scanning repos</span>
+            </button>
+            <button type="button" class="tally-cell" data-jump="drives">
+              <span class="tally-label">External drives</span>
+              <span class="tally-value" id="kpi-drives">--</span>
+              <span class="tally-sub" id="kpi-drives-sub">Syncs when plugged in</span>
+            </button>
+            <button type="button" class="tally-cell" data-jump="key">
+              <span class="tally-label">Recovery key</span>
+              <span class="tally-value" id="kpi-key">--</span>
+              <span class="tally-sub" id="kpi-key-sub">age encryption</span>
+            </button>
           </div>
         </section>
 
@@ -182,9 +225,23 @@
                   </select>
                 </div>
               </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Git authentication for HTTPS repos</label>
+                  <select id="phoenix-git-auth">
+                    <option value="ssh">SSH (Recommended — rewrite GitHub HTTPS → SSH)</option>
+                    <option value="gh">GitHub CLI (gh credential helper)</option>
+                    <option value="https-skip-private">Non-interactive HTTPS (skip private)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>Admin password (optional single prompt for casks)</label>
+                  <input type="password" id="phoenix-admin-pass" placeholder="Memory-only, never stored" />
+                </div>
+              </div>
               <div class="form-group">
                 <label>Recovery passphrase (only if ~/.stash.key is missing)</label>
-                <input type="password" id="phoenix-passphrase" placeholder="Optional" />
+                <input type="password" id="phoenix-passphrase" placeholder="Optional — unlocks stash-key.age" />
               </div>
               <div class="checkbox-grid">
                 <label class="toggle-row"><input type="checkbox" id="phoenix-prune" checked /><span>Skip apps unused for 180+ days and repos untouched for a year</span></label>
@@ -192,6 +249,7 @@
               <div class="btn-row">
                 <button class="btn btn-secondary" id="btn-phoenix-dryrun">Preview (dry run)</button>
                 <button class="btn btn-danger" id="btn-phoenix-run">Restore</button>
+                <button class="btn btn-ghost btn-sm" data-jump="cloud">Pull backup from Cloud →</button>
               </div>
             </div>
           </div>
@@ -312,9 +370,12 @@
             <div class="card-header-row">
               <div>
                 <h3>Disk Space</h3>
-                <p class="muted">System data, local snapshots and developer caches that can be cleared safely.</p>
+                <p class="muted">Reclaimable caches and developer build artifacts you can clear right here in one click.</p>
               </div>
-              <span class="pill warn" id="bloat-total-pill">--</span>
+              <div class="btn-row">
+                <span class="pill warn" id="bloat-total-pill">--</span>
+                <button class="btn btn-secondary btn-sm" id="btn-clean-safe-caches">Clean safe caches</button>
+              </div>
             </div>
             <div id="bloat-bars" class="bloat-bars"></div>
           </div>
@@ -346,18 +407,41 @@
             <div class="card-header-row">
               <div>
                 <h3>Git Repositories</h3>
-                <p class="muted">Finds uncommitted changes, unpushed commits, stashes and repos with no remote.</p>
+                <p class="muted">Push unpushed commits, commit or stash dirty changes, or inspect diffs directly without leaving Stash.</p>
               </div>
               <div class="btn-row">
                 <label class="toggle-row"><input type="checkbox" id="git-only-attention" checked /><span>Needs attention only</span></label>
-                <button class="btn btn-primary btn-sm" id="btn-git-vault-backup">Back up with Git changes</button>
+                <button class="btn btn-secondary btn-sm" id="btn-git-push-all">Push all unpushed</button>
+                <button class="btn btn-primary btn-sm" id="btn-git-vault-backup">Back up with Git WIP</button>
               </div>
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Repository</th><th>Branch</th><th>Status</th><th>Remote</th></tr></thead>
+                <thead><tr><th>Repository</th><th>Branch</th><th>Status</th><th>Quick actions</th></tr></thead>
                 <tbody id="git-tbody"></tbody>
               </table>
+            </div>
+
+            <div class="git-workbench" id="git-workbench" hidden>
+              <div class="card-header-row" style="margin-bottom:0">
+                <div>
+                  <h3 id="git-wb-title">Repository workbench</h3>
+                  <p class="muted mono" id="git-wb-path"></p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-xs btn-secondary" id="btn-git-wb-finder">Open in Finder</button>
+                  <button class="btn btn-xs btn-secondary" id="btn-git-wb-term">Open in Terminal</button>
+                  <button class="btn btn-xs btn-ghost" id="btn-git-wb-close">Close</button>
+                </div>
+              </div>
+              <pre class="git-diff-pre" id="git-wb-output">Loading repository status...</pre>
+              <div class="git-commit-bar">
+                <input type="text" id="git-wb-msg" placeholder="Commit message (e.g. wip: save work before backup)" />
+                <button class="btn btn-primary btn-sm" id="btn-git-wb-commit-push">Commit &amp; Push</button>
+                <button class="btn btn-secondary btn-sm" id="btn-git-wb-commit">Commit only</button>
+                <button class="btn btn-secondary btn-sm" id="btn-git-wb-push">Push</button>
+                <button class="btn btn-ghost btn-sm" id="btn-git-wb-stash">Stash changes</button>
+              </div>
             </div>
           </div>
         </section>
@@ -372,6 +456,7 @@
               </div>
               <div class="btn-row">
                 <span class="pill" id="daemon-status-pill">Daemon: --</span>
+                <button class="btn btn-secondary btn-sm" id="btn-toggle-drive-daemon">Install Daemon</button>
                 <button class="btn btn-primary btn-sm" id="btn-sync-all-drives">Sync now</button>
               </div>
             </div>
@@ -385,6 +470,135 @@
             <div class="vault-bar">
               <input type="text" id="drive-custom-path" placeholder="/Volumes/MySSD" />
               <button class="btn btn-secondary" id="btn-register-drive">Register Drive</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: CLOUD & SCHEDULE -->
+        <section class="tab-panel" id="tab-cloud">
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Cloud Auto-Backup (S3 / R2 / B2)</h3>
+                <p class="muted">Replicate encrypted archives and passphrase escrow off-device. Secret keys are stored in macOS Keychain — never in <code>~/.stash.yaml</code>.</p>
+              </div>
+              <div class="btn-row">
+                <span class="pill" id="cloud-cred-pill">Keychain: --</span>
+                <button class="btn btn-secondary btn-sm" id="btn-cloud-test">Test Connection</button>
+                <button class="btn btn-primary btn-sm" id="btn-cloud-sync-now">Sync to Cloud Now</button>
+              </div>
+            </div>
+
+            <div class="preset-grid" id="cloud-preset-grid">
+              <button type="button" class="preset-card active" data-preset="r2"><strong>Cloudflare R2</strong><span>Zero egress · auto</span></button>
+              <button type="button" class="preset-card" data-preset="b2"><strong>Backblaze B2</strong><span>Low-cost S3</span></button>
+              <button type="button" class="preset-card" data-preset="aws"><strong>AWS S3</strong><span>Standard S3</span></button>
+              <button type="button" class="preset-card" data-preset="spaces"><strong>DO Spaces</strong><span>DigitalOcean</span></button>
+              <button type="button" class="preset-card" data-preset="custom"><strong>Custom / MinIO</strong><span>Any S3 endpoint</span></button>
+            </div>
+            <input type="hidden" id="cloud-preset" value="r2" />
+            <div class="preset-help" id="cloud-preset-help">Zero egress fees. Create an R2 API token with Object Read &amp; Write access.</div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label>Bucket Name</label>
+                <input type="text" id="cloud-bucket" placeholder="my-mac-stash" />
+              </div>
+              <div class="form-group">
+                <label>Region</label>
+                <input type="text" id="cloud-region" placeholder="auto or us-east-1" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Endpoint URL <span class="muted">(blank for AWS S3)</span></label>
+                <input type="text" id="cloud-endpoint" placeholder="https://<account-id>.r2.cloudflarestorage.com" />
+              </div>
+              <div class="form-group">
+                <label>Optional Bucket Prefix</label>
+                <input type="text" id="cloud-prefix" placeholder="stash" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Access Key ID <span class="muted">(macOS Keychain)</span></label>
+                <input type="text" id="cloud-access-key" placeholder="Leave blank to keep existing Keychain key" />
+              </div>
+              <div class="form-group">
+                <label>Secret Access Key <span class="muted">(macOS Keychain)</span></label>
+                <input type="password" id="cloud-secret-key" placeholder="Stored securely in macOS Keychain" />
+              </div>
+            </div>
+
+            <div class="checkbox-grid">
+              <label class="toggle-row"><input type="checkbox" id="cloud-enabled" /><span>Enable Cloud Storage destination</span></label>
+              <label class="toggle-row"><input type="checkbox" id="cloud-auto-sync" /><span>Automatically upload to Cloud after every backup</span></label>
+              <label class="toggle-row"><input type="checkbox" id="cloud-machine-prefix" checked /><span>Prefix bucket path by this Mac's hostname (multi-Mac friendly)</span></label>
+              <label class="toggle-row"><input type="checkbox" id="cloud-sync-escrow" checked /><span>Sync passphrase escrow (<code>stash-key.age</code>) for 1-passphrase new-Mac recovery</span></label>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-cloud-save">Save Cloud Settings</button>
+              <span class="muted mono" id="cloud-prefix-preview"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Battery-Aware Scheduled Backups</h3>
+                <p class="muted">Runs incremental backups automatically with wake catch-up; defers on low battery or macOS Low Power Mode.</p>
+              </div>
+              <div class="btn-row">
+                <span class="pill" id="sched-power-pill">Power: --</span>
+                <span class="pill" id="sched-daemon-pill">Scheduler: --</span>
+              </div>
+            </div>
+
+            <div class="daemon-strip">
+              <div class="btn-row">
+                <span class="muted" style="font-size:12.5px">Interval:</span>
+                <div class="segment-group" id="sched-interval-group">
+                  <button type="button" class="segment-btn" data-interval="1h">1h</button>
+                  <button type="button" class="segment-btn active" data-interval="6h">6h</button>
+                  <button type="button" class="segment-btn" data-interval="12h">12h</button>
+                  <button type="button" class="segment-btn" data-interval="24h">Daily</button>
+                </div>
+                <input type="hidden" id="sched-interval" value="6h" />
+              </div>
+              <div class="btn-row">
+                <label class="toggle-row"><span>Min battery %</span><input type="number" id="sched-min-batt" min="5" max="100" value="30" style="width:68px" /></label>
+              </div>
+            </div>
+
+            <div class="checkbox-grid">
+              <label class="toggle-row"><input type="checkbox" id="sched-enabled" /><span>Enable background Scheduled Auto-Backup LaunchAgent (<code>com.stash.auto-backup</code>)</span></label>
+              <label class="toggle-row"><input type="checkbox" id="sched-skip-low-power" checked /><span>Defer scheduled backups when Low Power Mode is active on battery</span></label>
+              <label class="toggle-row"><input type="checkbox" id="sched-auto-cloud" checked /><span>Auto-upload to Cloud after scheduled backup completes</span></label>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-sched-save">Save &amp; Apply Schedule</button>
+              <span class="muted" id="sched-status-note"></span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header-row">
+              <div>
+                <h3>Backups in Cloud</h3>
+                <p class="muted">Pull any encrypted backup + <code>stash-key.age</code> onto a new Mac to restore immediately.</p>
+              </div>
+              <div class="btn-row">
+                <span class="pill" id="cloud-escrow-pill" hidden>Escrow in Cloud ✓</span>
+                <button class="btn btn-secondary btn-sm" id="btn-cloud-list-refresh">Browse Cloud Backups</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Archive</th><th>Size</th><th>Uploaded</th><th>Action</th></tr></thead>
+                <tbody id="cloud-backups-tbody"><tr><td colspan="4" class="muted">Click "Browse Cloud Backups" to list archives in your bucket.</td></tr></tbody>
+              </table>
             </div>
           </div>
         </section>
@@ -435,6 +649,37 @@
               <button class="btn btn-ghost btn-sm" id="btn-refresh-finish">Re-check</button>
             </div>
             <div id="finish-list" class="finish-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB: SETTINGS -->
+        <section class="tab-panel" id="tab-settings">
+          <div class="card">
+            <h3>Stash App &amp; System</h3>
+            <p class="muted">Zero-CLI macOS integration: keep Stash quietly running in your menu bar and install only minimal helpers.</p>
+            <div class="finish-list" style="margin-top:10px">
+              <div class="finish-row">
+                <div>
+                  <strong>Launch Stash at Login</strong>
+                  <div class="muted" style="font-size:12px">Starts quietly in the macOS menu bar when you sign in (<code>com.stash.app</code>).</div>
+                </div>
+                <label class="toggle-row"><input type="checkbox" id="sys-login-item" /><span>Enabled</span></label>
+              </div>
+              <div class="finish-row">
+                <div>
+                  <strong>Command-Line Interface (<code>stash</code>)</strong>
+                  <div class="muted mono" id="sys-cli-path" style="font-size:12px">Checking...</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btn-sys-install-cli">Install CLI into PATH</button>
+              </div>
+              <div class="finish-row">
+                <div>
+                  <strong>Minimal macOS Helpers</strong>
+                  <div class="muted" style="font-size:12px">Verifies Homebrew + <code>mas</code>, <code>dockutil</code>, and <code>terminal-notifier</code> only (never installs VS Code or Node).</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="btn-sys-bootstrap">Check &amp; Install Helpers</button>
+              </div>
+            </div>
           </div>
         </section>
 

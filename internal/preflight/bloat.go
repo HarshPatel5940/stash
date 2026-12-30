@@ -17,11 +17,14 @@ import (
 
 // BloatItem represents a regenerable macOS storage black hole.
 type BloatItem struct {
+	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Category    string `json:"category"`
 	Path        string `json:"path"`
 	Bytes       int64  `json:"bytes"`
 	ReclaimHint string `json:"reclaim_hint"`
+	Cleanable   bool   `json:"cleanable"`
+	ConfirmText string `json:"confirm_text,omitempty"`
 }
 
 // BloatReport summarizes disk usage, APFS local snapshots, and regenerable bloat.
@@ -57,26 +60,29 @@ func AnalyzeBloat(homeDir string) *BloatReport {
 
 	// 3. Known macOS developer / System Data black holes
 	candidates := []struct {
-		name     string
-		category string
-		relPath  string
-		hint     string
+		id          string
+		name        string
+		category    string
+		relPath     string
+		hint        string
+		cleanable   bool
+		confirmText string
 	}{
-		{"Xcode DerivedData", "xcode", "Library/Developer/Xcode/DerivedData", "rm -rf ~/Library/Developer/Xcode/DerivedData"},
-		{"iOS Simulators & Runtimes", "xcode", "Library/Developer/CoreSimulator", "xcrun simctl delete unavailable"},
-		{"Xcode Archives", "xcode", "Library/Developer/Xcode/Archives", "Clean old archives in Xcode Organizer"},
-		{"Docker Desktop Disk Image", "containers", "Library/Containers/com.docker.docker/Data", "docker system prune -a --volumes"},
-		{"OrbStack Data", "containers", "Library/Group Containers/HUAQ24HBR6.dev.orbstack", "orbctl prune / docker system prune"},
-		{"Colima VMs", "containers", ".colima", "colima delete"},
-		{"iOS Device Backups", "ios-backups", "Library/Application Support/MobileSync/Backup", "Remove old iPhone/iPad backups in Finder"},
-		{"Ollama Local Models", "ai-models", ".ollama/models", "Backed up as manifest only — safe to wipe & re-pull"},
-		{"LM Studio Models", "ai-models", ".lmstudio/models", "Re-download models after reset"},
-		{"HuggingFace Model Cache", "ai-models", ".cache/huggingface", "rm -rf ~/.cache/huggingface"},
-		{"Homebrew Download Cache", "caches", "Library/Caches/Homebrew", "brew cleanup --prune=all"},
-		{"npm / pnpm / yarn Caches", "caches", ".npm", "npm cache clean --force"},
-		{"pnpm Store", "caches", "Library/pnpm/store", "pnpm store prune"},
-		{"Go Module & Build Cache", "caches", "Library/Caches/go-build", "go clean -cache -modcache"},
-		{"User Trash", "caches", ".Trash", "Empty Trash"},
+		{"xcode-derived", "Xcode DerivedData", "xcode", "Library/Developer/Xcode/DerivedData", "rm -rf ~/Library/Developer/Xcode/DerivedData", true, "Delete Xcode DerivedData? Xcode will rebuild indexes on next build."},
+		{"ios-simulators", "iOS Simulators & Runtimes", "xcode", "Library/Developer/CoreSimulator", "xcrun simctl delete unavailable", true, "Remove unavailable iOS simulator runtimes?"},
+		{"xcode-archives", "Xcode Archives", "xcode", "Library/Developer/Xcode/Archives", "Clean old archives in Xcode Organizer", false, ""},
+		{"docker-prune", "Docker Desktop Disk Image", "containers", "Library/Containers/com.docker.docker/Data", "docker system prune -a --volumes", true, "Prune unused Docker images, containers, and volumes?"},
+		{"orbstack", "OrbStack Data", "containers", "Library/Group Containers/HUAQ24HBR6.dev.orbstack", "orbctl prune / docker system prune", false, ""},
+		{"colima", "Colima VMs", "containers", ".colima", "colima delete", false, ""},
+		{"ios-backups", "iOS Device Backups", "ios-backups", "Library/Application Support/MobileSync/Backup", "Remove old iPhone/iPad backups in Finder", false, ""},
+		{"ollama-models", "Ollama Local Models", "ai-models", ".ollama/models", "Backed up as manifest only — safe to wipe & re-pull", false, ""},
+		{"lmstudio-models", "LM Studio Models", "ai-models", ".lmstudio/models", "Re-download models after reset", false, ""},
+		{"hf-cache", "HuggingFace Model Cache", "ai-models", ".cache/huggingface", "rm -rf ~/.cache/huggingface", true, "Clear HuggingFace model cache? Models will re-download when needed."},
+		{"brew-cache", "Homebrew Download Cache", "caches", "Library/Caches/Homebrew", "brew cleanup --prune=all", true, ""},
+		{"npm-cache", "npm / pnpm / yarn Caches", "caches", ".npm", "npm cache clean --force", true, ""},
+		{"pnpm-store", "pnpm Store", "caches", "Library/pnpm/store", "pnpm store prune", true, ""},
+		{"go-cache", "Go Module & Build Cache", "caches", "Library/Caches/go-build", "go clean -cache -modcache", true, ""},
+		{"user-trash", "User Trash", "caches", ".Trash", "Empty Trash", true, "Permanently empty macOS Trash? This cannot be undone."},
 	}
 
 	// Bound each directory walk so a slow/dying disk never stalls preflight.
@@ -90,11 +96,14 @@ func AnalyzeBloat(homeDir string) *BloatReport {
 			continue
 		}
 		report.Items = append(report.Items, BloatItem{
+			ID:          c.id,
 			Name:        c.name,
 			Category:    c.category,
 			Path:        full,
 			Bytes:       sz,
 			ReclaimHint: c.hint,
+			Cleanable:   c.cleanable,
+			ConfirmText: c.confirmText,
 		})
 		report.TotalReclaimableBytes += sz
 	}

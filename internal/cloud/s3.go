@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
@@ -20,32 +23,39 @@ type S3Provider struct {
 	bucket   string
 	prefix   string
 	endpoint string
+	preset   string
 }
 
 // NewS3Provider creates a new S3 provider
 func NewS3Provider(cfg Config) (*S3Provider, error) {
 	ctx := context.Background()
 
-	// Load AWS configuration
-	var awsCfg aws.Config
-	var err error
+	region := strings.TrimSpace(cfg.Region)
+	if region == "" {
+		if cfg.Preset != "" {
+			region = LookupPreset(cfg.Preset).DefaultRegion
+		}
+		if region == "" {
+			region = "us-east-1"
+		}
+	}
 
-	if cfg.Endpoint != "" {
-		// Custom endpoint for S3-compatible services
-		awsCfg, err = config.LoadDefaultConfig(ctx,
-			config.WithRegion(cfg.Region),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load AWS config: %w", err)
-		}
-	} else {
-		// Standard AWS S3
-		awsCfg, err = config.LoadDefaultConfig(ctx,
-			config.WithRegion(cfg.Region),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load AWS config: %w", err)
-		}
+	opts := []func(*config.LoadOptions) error{
+		config.WithRegion(region),
+	}
+	if strings.TrimSpace(cfg.AccessKeyID) != "" && strings.TrimSpace(cfg.SecretAccessKey) != "" {
+		opts = append(opts, config.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(
+				strings.TrimSpace(cfg.AccessKeyID),
+				strings.TrimSpace(cfg.SecretAccessKey),
+				"",
+			),
+		))
+	}
+
+	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load AWS config: %w", err)
 	}
 
 	// Create S3 client with optional custom endpoint
@@ -53,7 +63,7 @@ func NewS3Provider(cfg Config) (*S3Provider, error) {
 	if cfg.Endpoint != "" {
 		client = s3.NewFromConfig(awsCfg, func(o *s3.Options) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
-			o.UsePathStyle = true // Required for most S3-compatible services
+			o.UsePathStyle = true // Required for most S3-compatible services (R2, B2, MinIO)
 		})
 	} else {
 		client = s3.NewFromConfig(awsCfg)
@@ -67,15 +77,37 @@ func NewS3Provider(cfg Config) (*S3Provider, error) {
 		bucket:   cfg.Bucket,
 		prefix:   cfg.Prefix,
 		endpoint: cfg.Endpoint,
+		preset:   cfg.Preset,
 	}, nil
 }
 
 // GetName returns the provider name
 func (p *S3Provider) GetName() string {
+	if p.preset != "" {
+		return LookupPreset(p.preset).Name
+	}
 	if p.endpoint != "" {
 		return "S3-compatible"
 	}
 	return "AWS S3"
+}
+
+// TestConnection validates bucket access and listing permissions with a short timeout.
+func (p *S3Provider) TestConnection(ctx context.Context) error {
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+	}
+	_, err := p.client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket:  aws.String(p.bucket),
+		Prefix:  aws.String(p.buildKey("")),
+		MaxKeys: aws.Int32(1),
+	})
+	if err != nil {
+		return fmt.Errorf("bucket %q connection test failed: %w", p.bucket, err)
+	}
+	return nil
 }
 
 // Upload uploads a local file to S3
@@ -104,34 +136,31 @@ func (p *S3Provider) Upload(localPath, remotePath string) error {
 func (p *S3Provider) Download(remotePath, localPath string) error {
 	key := p.buildKey(remotePath)
 
-	// Create the directory if it doesn't exist
 	dir := filepath.Dir(localPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
-	// Create the local file
 	file, err := os.Create(localPath)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
 	defer file.Close()
 
-	// Download the file
 	downloader := manager.NewDownloader(p.client)
 	_, err = downloader.Download(context.Background(), file, &s3.GetObjectInput{
 		Bucket: aws.String(p.bucket),
 		Key:    aws.String(key),
 	})
 	if err != nil {
-		os.Remove(localPath) // Clean up partial file
+		_ = os.Remove(localPath)
 		return fmt.Errorf("failed to download from S3: %w", err)
 	}
 
 	return nil
 }
 
-// List lists all backups in the S3 bucket
+// List lists all backups in the S3 bucket under prefix
 func (p *S3Provider) List(prefix string) ([]BackupEntry, error) {
 	fullPrefix := p.buildKey(prefix)
 
@@ -149,28 +178,59 @@ func (p *S3Provider) List(prefix string) ([]BackupEntry, error) {
 		}
 
 		for _, obj := range page.Contents {
-			// Skip directories
-			if strings.HasSuffix(*obj.Key, "/") {
+			if obj.Key == nil || strings.HasSuffix(*obj.Key, "/") {
 				continue
 			}
 
-			// Only include backup files
 			key := *obj.Key
 			if !strings.HasSuffix(key, ".tar.gz") && !strings.HasSuffix(key, ".tar.gz.age") {
 				continue
 			}
 
 			name := filepath.Base(key)
+			var size int64
+			if obj.Size != nil {
+				size = *obj.Size
+			}
+			var mod time.Time
+			if obj.LastModified != nil {
+				mod = *obj.LastModified
+			}
 			entries = append(entries, BackupEntry{
 				Name:         name,
 				Key:          key,
-				Size:         *obj.Size,
-				LastModified: *obj.LastModified,
+				Size:         size,
+				LastModified: mod,
 			})
 		}
 	}
 
 	return entries, nil
+}
+
+// Prune removes the oldest remote backups exceeding keepCount. Never deletes stash-key.age.
+func (p *S3Provider) Prune(keepCount int) ([]string, error) {
+	if keepCount <= 0 {
+		return nil, nil
+	}
+	entries, err := p.List("")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) <= keepCount {
+		return nil, nil
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].LastModified.After(entries[j].LastModified)
+	})
+	var deleted []string
+	for _, old := range entries[keepCount:] {
+		if err := p.Delete(old.Name); err != nil {
+			return deleted, err
+		}
+		deleted = append(deleted, old.Name)
+	}
+	return deleted, nil
 }
 
 // Delete deletes a file from S3
@@ -197,7 +257,6 @@ func (p *S3Provider) Exists(remotePath string) (bool, error) {
 		Key:    aws.String(key),
 	})
 	if err != nil {
-		// Check if the error is "not found"
 		if strings.Contains(err.Error(), "NotFound") || strings.Contains(err.Error(), "404") {
 			return false, nil
 		}
@@ -209,8 +268,13 @@ func (p *S3Provider) Exists(remotePath string) (bool, error) {
 
 // buildKey constructs the full S3 key with optional prefix
 func (p *S3Provider) buildKey(path string) string {
-	if p.prefix == "" {
-		return path
+	cleanPrefix := strings.Trim(p.prefix, "/")
+	cleanPath := strings.TrimPrefix(path, "/")
+	if cleanPrefix == "" {
+		return cleanPath
 	}
-	return strings.TrimSuffix(p.prefix, "/") + "/" + strings.TrimPrefix(path, "/")
+	if cleanPath == "" {
+		return cleanPrefix + "/"
+	}
+	return cleanPrefix + "/" + cleanPath
 }

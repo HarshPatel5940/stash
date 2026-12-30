@@ -29,6 +29,18 @@ type RehydrateReport struct {
 	RestoredWIPs int
 }
 
+// RehydrateProgressFunc reports live progress as repositories finish cloning.
+type RehydrateProgressFunc func(done, total int, repoName, status string)
+
+// RehydrateOptions configures parallel repository re-hydration.
+type RehydrateOptions struct {
+	Concurrency int
+	DryRun      bool
+	Guard       *security.RestoreGuard
+	AuthMode    GitAuthMode
+	OnProgress  RehydrateProgressFunc
+}
+
 // SplitBrewfileByPhase separates a Brewfile into Phase 2 (taps + fast CLI formulae)
 // and Phase 3 (heavy GUI casks + Mac App Store apps).
 func SplitBrewfileByPhase(items []packager.BrewfileItem) (cliItems, guiItems []packager.BrewfileItem) {
@@ -110,14 +122,30 @@ func LoadGitRepos(extractDir string) ([]gittracker.GitRepo, error) {
 // guard limits where repos are cloned and secrets are written; nil allows
 // only the user's home directory.
 func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo, extractDir string, concurrency int, dryRun bool, guard *security.RestoreGuard) *RehydrateReport {
+	return RehydrateReposWithOptions(repos, backupFiles, extractDir, RehydrateOptions{
+		Concurrency: concurrency,
+		DryRun:      dryRun,
+		Guard:       guard,
+		AuthMode:    GitAuthAuto,
+	})
+}
+
+// RehydrateReposWithOptions clones repositories in parallel with non-interactive
+// Git authentication and live progress callbacks.
+func RehydrateReposWithOptions(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo, extractDir string, opts RehydrateOptions) *RehydrateReport {
+	concurrency := opts.Concurrency
 	if concurrency <= 0 {
 		concurrency = 4
 	}
+	guard := opts.Guard
 	if guard == nil {
 		guard = security.DefaultRestoreGuard()
 	}
+	dryRun := opts.DryRun
+
 	rep := &RehydrateReport{}
-	if len(repos) == 0 {
+	total := len(repos)
+	if total == 0 {
 		return rep
 	}
 
@@ -134,20 +162,37 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 		}
 	}
 
+	gitEnv := NonInteractiveGitEnv(os.Environ())
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	completed := 0
+	reportProgress := func(repoName, status string) {
+		mu.Lock()
+		completed++
+		done := completed
+		cb := opts.OnProgress
+		mu.Unlock()
+		if cb != nil {
+			cb(done, total, repoName, status)
+		}
+	}
 
 	for _, r := range repos {
+		repoLabel := filepath.Base(r.Path)
+		if repoLabel == "" || repoLabel == "." {
+			repoLabel = r.Path
+		}
 		if r.RemoteURL == "" {
 			mu.Lock()
 			rep.SkippedRepos = append(rep.SkippedRepos, r.Path+" (local-only, no remote)")
 			mu.Unlock()
+			reportProgress(repoLabel, "skipped")
 			continue
 		}
 
 		wg.Add(1)
-		go func(repo gittracker.GitRepo) {
+		go func(repo gittracker.GitRepo, label string) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -157,21 +202,25 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 				mu.Lock()
 				rep.SkippedRepos = append(rep.SkippedRepos, fmt.Sprintf("%s (skipped: %v)", repo.Path, err))
 				mu.Unlock()
+				reportProgress(label, "skipped")
 				return
 			}
 			isGitRepo := dirExists(filepath.Join(dest, ".git"))
+			status := "skipped"
 
 			if !isGitRepo {
 				if dryRun {
 					mu.Lock()
 					rep.ClonedRepos = append(rep.ClonedRepos, dest)
 					mu.Unlock()
+					reportProgress(label, "dry-run")
 					return
 				}
 				if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 					mu.Lock()
 					rep.FailedRepos = append(rep.FailedRepos, fmt.Sprintf("%s: %v", dest, err))
 					mu.Unlock()
+					reportProgress(label, "failed")
 					return
 				}
 
@@ -186,19 +235,32 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 					}
 				}
 
-				cmd := exec.Command("git", "clone", "--", repo.RemoteURL, dest)
+				cloneURL := repo.RemoteURL
+				if opts.AuthMode == GitAuthSSH {
+					cloneURL = RewriteHTTPSToSSH(cloneURL)
+				}
+
+				cmd := exec.Command("git", "clone", "--", cloneURL, dest)
+				cmd.Env = gitEnv
 				if out, err := cmd.CombinedOutput(); err != nil {
 					if overlayTmp != "" && !dirExists(dest) {
 						_ = os.Rename(overlayTmp, dest)
 					}
+					msg := strings.TrimSpace(string(out))
+					if isGitAuthFailure(msg) {
+						msg = fmt.Sprintf("%s (auth required — retry with --git-auth=ssh or --git-auth=gh)", msg)
+					}
 					mu.Lock()
-					rep.FailedRepos = append(rep.FailedRepos, fmt.Sprintf("%s: %s", dest, strings.TrimSpace(string(out))))
+					rep.FailedRepos = append(rep.FailedRepos, fmt.Sprintf("%s: %s", dest, msg))
 					mu.Unlock()
+					reportProgress(label, "failed")
 					return
 				}
 				if repo.Branch != "" && repo.Branch != "HEAD" {
 					if safeBranchName(repo.Branch) {
-						_ = exec.Command("git", "-C", dest, "checkout", repo.Branch).Run()
+						co := exec.Command("git", "-C", dest, "checkout", repo.Branch)
+						co.Env = gitEnv
+						_ = co.Run()
 					} else {
 						mu.Lock()
 						rep.FailedRepos = append(rep.FailedRepos, fmt.Sprintf("%s: refusing to check out unsafe branch name %q", dest, repo.Branch))
@@ -212,6 +274,7 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 				mu.Lock()
 				rep.ClonedRepos = append(rep.ClonedRepos, dest)
 				mu.Unlock()
+				status = "cloned"
 			} else {
 				mu.Lock()
 				rep.SkippedRepos = append(rep.SkippedRepos, dest+" (already exists)")
@@ -219,6 +282,7 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 			}
 
 			if dryRun {
+				reportProgress(label, status)
 				return
 			}
 
@@ -253,7 +317,8 @@ func RehydrateRepos(repos []gittracker.GitRepo, backupFiles []metadata.FileInfo,
 				rep.RestoredWIPs += wipRestored
 				mu.Unlock()
 			}
-		}(r)
+			reportProgress(label, status)
+		}(r, repoLabel)
 	}
 
 	wg.Wait()

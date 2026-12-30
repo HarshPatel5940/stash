@@ -4,6 +4,7 @@
 package cloud
 
 import (
+	"context"
 	"fmt"
 	"time"
 )
@@ -25,25 +26,34 @@ type Provider interface {
 	// Exists checks if a file exists in remote storage
 	Exists(remotePath string) (bool, error)
 
+	// TestConnection verifies bucket reachability and list permissions
+	TestConnection(ctx context.Context) error
+
+	// Prune deletes oldest remote backups exceeding keepCount and returns deleted names
+	Prune(keepCount int) ([]string, error)
+
 	// GetName returns the provider name
 	GetName() string
 }
 
 // BackupEntry represents a backup file in cloud storage
 type BackupEntry struct {
-	Name         string    // File name
-	Key          string    // Full path/key in storage
-	Size         int64     // File size in bytes
-	LastModified time.Time // Last modification time
+	Name         string    `json:"name"`          // File name
+	Key          string    `json:"key"`           // Full path/key in storage
+	Size         int64     `json:"size"`          // File size in bytes
+	LastModified time.Time `json:"last_modified"` // Last modification time
 }
 
 // Config holds cloud storage configuration
 type Config struct {
-	Provider string `yaml:"provider"` // "s3" (also works for B2, MinIO, R2, etc.)
-	Bucket   string `yaml:"bucket"`
-	Region   string `yaml:"region"`
-	Endpoint string `yaml:"endpoint,omitempty"` // Custom endpoint for S3-compatible services
-	Prefix   string `yaml:"prefix,omitempty"`   // Path prefix for backups
+	Provider        string `yaml:"provider"` // "s3" (also works for B2, MinIO, R2, etc.)
+	Preset          string `yaml:"preset,omitempty"`
+	Bucket          string `yaml:"bucket"`
+	Region          string `yaml:"region"`
+	Endpoint        string `yaml:"endpoint,omitempty"` // Custom endpoint for S3-compatible services
+	Prefix          string `yaml:"prefix,omitempty"`   // Path prefix for backups
+	AccessKeyID     string `yaml:"-"`                  // Loaded from macOS Keychain at runtime (never serialized)
+	SecretAccessKey string `yaml:"-"`                  // Loaded from macOS Keychain at runtime (never serialized)
 }
 
 // NewProvider creates a new cloud storage provider based on configuration

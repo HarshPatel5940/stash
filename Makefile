@@ -1,4 +1,4 @@
-.PHONY: build install clean test run help
+.PHONY: build build-app package-dmg install clean test run help
 
 # Variables
 BINARY_NAME=stash
@@ -13,10 +13,18 @@ help: ## Show this help message
 	@echo 'Available targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-build: ## Build the binary
+build: ## Build the pure-Go CLI binary (CGO_ENABLED=0)
 	@echo "Building $(BINARY_NAME)..."
-	@go build $(LDFLAGS) -o $(BINARY_NAME) .
+	@CGO_ENABLED=0 go build $(LDFLAGS) -o $(BINARY_NAME) .
 	@echo "✓ Build complete: ./$(BINARY_NAME)"
+
+build-app: ## Build native macOS Stash.app bundle in dist/Stash.app
+	@chmod +x scripts/build-macos-app.sh
+	@./scripts/build-macos-app.sh
+
+package-dmg: ## Build universal Stash.app + Stash.dmg release artifacts in dist/
+	@chmod +x scripts/build-macos-app.sh
+	@./scripts/build-macos-app.sh --universal --dmg
 
 install: build ## Install to /usr/local/bin
 	@echo "Installing $(BINARY_NAME) to $(INSTALL_PATH)..."

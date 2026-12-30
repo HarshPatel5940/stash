@@ -53,8 +53,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Build binary
-        run: go build -v -o stash .
+      - name: Build pure-Go CLI binary (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build -v -o stash .
+
+      - name: Build native macOS Stash.app binary (CGO_ENABLED=1)
+        run: CGO_ENABLED=1 go build -v -o StashApp ./cmd/stash-app
 
       - name: Test binary
         run: |

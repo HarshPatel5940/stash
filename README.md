@@ -31,6 +31,12 @@ No unified tool. Pieces exist (Homebrew recovery, dotfile repos, secret managers
 
 ## Install
 
+**macOS Menu Bar App (`Stash.dmg` — zero terminal required):**
+Download `Stash_<version>_darwin_universal.dmg` from [GitHub Releases](https://github.com/harshpatel5940/stash/releases/latest), drag **Stash.app** to **Applications**, and launch it.
+- Lives in your macOS menu bar with live backup readiness status & Launch at Login.
+- Built-in First-Run Onboarding (installs Homebrew + minimal helpers only — never VS Code), Keychain-secured Cloud Auto-Backup (Cloudflare R2, Backblaze B2, AWS S3, Spaces, MinIO), battery-aware scheduled backups, 1-click `StartOnMount` drive daemon, and a guided **Restore This Mac** wizard.
+- *(If ad-hoc signed, right-click → **Open** on first launch or run `xattr -cr /Applications/Stash.app`.)*
+
 **Curl (no Homebrew required):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/harshpatel5940/stash/main/install.sh | bash
@@ -170,8 +176,8 @@ browsers:
 - Each restore ends with a report card (pass/fail per area) and a list of manual steps.
 
 **Requires dependencies (auto-installed by `stash init` when missing):**
-- Homebrew, `mas`, `dockutil`, Node.js/npm, and VS Code (for `code` CLI).
-  - Note: the `code` CLI may still require running **"Shell Command: Install 'code'"** inside VS Code.
+- Homebrew, `mas`, `dockutil`, and `terminal-notifier` only.
+  - Heavyweight apps and runtimes (VS Code, Node.js) are never auto-installed. Extension and npm global backup/restore automatically run when `code` / `npm` are already present and skip cleanly otherwise.
 
 **Common reset gaps (manual today):**
 - Keychain passwords/certificates.

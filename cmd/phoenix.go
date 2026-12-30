@@ -1,12 +1,15 @@
 package cmd
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 
 	"github.com/harshpatel5940/stash/internal/archiver"
 	"github.com/harshpatel5940/stash/internal/config"
@@ -52,6 +55,7 @@ func init() {
 	phoenixCmd.Flags().BoolVar(&restorePruneUnused, "prune-unused", false, "Auto-skip stale/unused apps (>180d) and inactive repos (>1yr)")
 	phoenixCmd.Flags().BoolVarP(&restoreVerbose, "verbose", "v", false, "Verbose output")
 	phoenixCmd.Flags().BoolVar(&restoreKeepComputerName, "keep-computer-name", false, "Do not change this Mac's computer name to the backed-up one")
+	phoenixCmd.Flags().StringVar(&restoreGitAuth, "git-auth", "", "Git auth for HTTPS remotes: ssh, gh, or https-skip-private")
 }
 
 func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg *config.Config, useNoTUI, dryRun bool, phase string, pruneUnused bool) error {
@@ -242,11 +246,7 @@ func runPhoenixRestore(extractDir, tempDir string, meta *metadata.Metadata, cfg 
 		if repos, err := phoenix.LoadGitRepos(extractDir); err == nil && len(repos) > 0 {
 			selectedRepos := selectReposForPhoenix(repos, useNoTUI, dryRun, pruneUnused, homeDir)
 			if len(selectedRepos) > 0 {
-				if !dryRun {
-					phoenix.EnsureSSHKeysLoaded(homeDir)
-				}
-				ui.PrintInfo("Re-hydrating %d Git repo(s) in parallel (clone + branch + .env + WIP)...", len(selectedRepos))
-				rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, dryRun, guard)
+				rep := runRepoRehydration(selectedRepos, meta.Files, extractDir, homeDir, useNoTUI, dryRun, guard)
 				ui.PrintSuccess("Repos: %d cloned, %d skipped, %d .env/.pem injected, %d WIP patch(es) reapplied",
 					len(rep.ClonedRepos), len(rep.SkippedRepos), rep.InjectedEnvs, rep.RestoredWIPs)
 				for _, fail := range rep.FailedRepos {
@@ -583,8 +583,7 @@ func runPlannedRestore(extractDir, tempDir string, meta *metadata.Metadata, plan
 						fmt.Printf("  [REPO] %s (%s)\n", r.Path, r.RemoteURL)
 					}
 				} else {
-					phoenix.EnsureSSHKeysLoaded(homeDir)
-					rep := phoenix.RehydrateRepos(selectedRepos, meta.Files, extractDir, 4, false, guard)
+					rep := runRepoRehydration(selectedRepos, meta.Files, extractDir, homeDir, restoreNoTUI, false, guard)
 					ui.PrintSuccess("Repos: %d cloned, %d skipped, %d .env/.pem injected, %d WIP patch(es) reapplied",
 						len(rep.ClonedRepos), len(rep.SkippedRepos), rep.InjectedEnvs, rep.RestoredWIPs)
 					for _, fail := range rep.FailedRepos {
@@ -748,4 +747,72 @@ func reportMissingBrewItems(intended []packager.BrewfileItem, card *ui.ReportCar
 		ui.PrintDim("  - %s %s", it.Type, it.Name)
 	}
 	return "Still missing after install: " + packager.FormatMissingItems(missing)
+}
+
+func runRepoRehydration(selectedRepos []gittracker.GitRepo, backupFiles []metadata.FileInfo, extractDir, homeDir string, useNoTUI, dryRun bool, guard *security.RestoreGuard) *phoenix.RehydrateReport {
+	authMode, err := phoenix.ParseGitAuthMode(restoreGitAuth)
+	if err != nil {
+		ui.PrintWarning("%v; defaulting to non-interactive mode", err)
+		authMode = phoenix.GitAuthSkipPrivate
+	}
+
+	if !dryRun {
+		httpsCount := phoenix.CountHTTPSRemotes(selectedRepos)
+		if authMode == phoenix.GitAuthAuto && httpsCount > 0 && !useNoTUI && term.IsTerminal(int(os.Stdin.Fd())) {
+			authMode = promptGitAuthMode(httpsCount)
+		}
+		switch authMode {
+		case phoenix.GitAuthGH:
+			if err := phoenix.EnsureGHAuth(); err != nil {
+				ui.PrintWarning("%v", err)
+			}
+			phoenix.EnsureSSHKeysLoaded(homeDir)
+		default:
+			phoenix.EnsureSSHKeysLoaded(homeDir)
+		}
+	}
+
+	ui.PrintInfo("Re-hydrating %d Git repo(s) in parallel (clone + branch + .env + WIP)...", len(selectedRepos))
+	var bar = ui.NewProgressBar(len(selectedRepos), "Git repos")
+	if dryRun {
+		bar = nil
+	}
+
+	rep := phoenix.RehydrateReposWithOptions(selectedRepos, backupFiles, extractDir, phoenix.RehydrateOptions{
+		Concurrency: 4,
+		DryRun:      dryRun,
+		Guard:       guard,
+		AuthMode:    authMode,
+		OnProgress: func(done, total int, repoName, status string) {
+			if bar != nil {
+				bar.Describe(fmt.Sprintf("Git · %s (%s)", repoName, status))
+				_ = bar.Add(1)
+			}
+		},
+	})
+	if bar != nil {
+		_ = bar.Finish()
+		fmt.Println()
+	}
+	return rep
+}
+
+func promptGitAuthMode(httpsCount int) phoenix.GitAuthMode {
+	fmt.Println()
+	ui.PrintInfo("Found %d Git repo(s) with HTTPS remotes. Choose how to authorize parallel clones:", httpsCount)
+	fmt.Println("  [1] SSH (Recommended) — rewrite GitHub/GitLab/Bitbucket HTTPS remotes to SSH using restored SSH keys")
+	fmt.Println("  [2] GitHub CLI (gh)   — authenticate once via 'gh auth login' + 'gh auth setup-git'")
+	fmt.Println("  [3] Non-interactive   — keep HTTPS as-is (public repos clone; private ones skip without prompting)")
+	fmt.Print("  Choice [1/2/3] (default 1): ")
+
+	reader := bufio.NewReader(os.Stdin)
+	line, _ := reader.ReadString('\n')
+	switch strings.TrimSpace(line) {
+	case "2", "gh":
+		return phoenix.GitAuthGH
+	case "3", "skip", "https-skip-private":
+		return phoenix.GitAuthSkipPrivate
+	default:
+		return phoenix.GitAuthSSH
+	}
 }

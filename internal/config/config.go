@@ -15,14 +15,31 @@ type IncrementalConfig struct {
 	AutoMergeThreshold int    `yaml:"auto_merge_threshold" mapstructure:"auto_merge_threshold"`
 }
 
-// CloudConfig controls cloud sync settings
+// CloudConfig controls cloud sync settings. Credentials are never stored here;
+// they live in the macOS Keychain under KeychainAccount or the AWS default chain.
 type CloudConfig struct {
-	Enabled  bool   `yaml:"enabled" mapstructure:"enabled"`
-	Provider string `yaml:"provider" mapstructure:"provider"`
-	Bucket   string `yaml:"bucket" mapstructure:"bucket"`
-	Region   string `yaml:"region" mapstructure:"region"`
-	Endpoint string `yaml:"endpoint,omitempty" mapstructure:"endpoint"`
-	Prefix   string `yaml:"prefix,omitempty" mapstructure:"prefix"`
+	Enabled         bool   `yaml:"enabled" mapstructure:"enabled"`
+	Provider        string `yaml:"provider" mapstructure:"provider"`
+	Preset          string `yaml:"preset,omitempty" mapstructure:"preset"` // aws, r2, b2, spaces, custom
+	Bucket          string `yaml:"bucket" mapstructure:"bucket"`
+	Region          string `yaml:"region" mapstructure:"region"`
+	Endpoint        string `yaml:"endpoint,omitempty" mapstructure:"endpoint"`
+	Prefix          string `yaml:"prefix,omitempty" mapstructure:"prefix"`
+	AutoSync        bool   `yaml:"auto_sync,omitempty" mapstructure:"auto_sync"`
+	KeepCount       int    `yaml:"keep_count,omitempty" mapstructure:"keep_count"`
+	SyncEscrow      bool   `yaml:"sync_escrow,omitempty" mapstructure:"sync_escrow"`
+	MachinePrefix   bool   `yaml:"machine_prefix,omitempty" mapstructure:"machine_prefix"`
+	KeychainAccount string `yaml:"keychain_account,omitempty" mapstructure:"keychain_account"`
+}
+
+// ScheduleConfig controls battery-aware scheduled background backups.
+type ScheduleConfig struct {
+	Enabled           bool   `yaml:"enabled" mapstructure:"enabled"`
+	Interval          string `yaml:"interval" mapstructure:"interval"`                       // e.g. "1h", "6h", "24h"
+	MinBatteryPercent int    `yaml:"min_battery_percent" mapstructure:"min_battery_percent"` // default 30
+	SkipOnLowPower    bool   `yaml:"skip_on_low_power" mapstructure:"skip_on_low_power"`     // default true
+	VaultWIP          bool   `yaml:"vault_wip" mapstructure:"vault_wip"`                     // default true
+	AutoCloudSync     bool   `yaml:"auto_cloud_sync" mapstructure:"auto_cloud_sync"`         // default true
 }
 
 // BackupConfig controls backup retention and behavior
@@ -105,6 +122,7 @@ type Config struct {
 	ExtraRecipients    []string           `yaml:"extra_recipients,omitempty" mapstructure:"extra_recipients"`
 	Incremental        *IncrementalConfig `yaml:"incremental,omitempty" mapstructure:"incremental"`
 	Cloud              *CloudConfig       `yaml:"cloud,omitempty" mapstructure:"cloud"`
+	Schedule           *ScheduleConfig    `yaml:"schedule,omitempty" mapstructure:"schedule"`
 
 	// New configurable sections
 	Backup        *BackupConfig        `yaml:"backup,omitempty" mapstructure:"backup"`
@@ -220,7 +238,36 @@ func DefaultConfig() *Config {
 		DevConfigs: &DevConfigsConfig{
 			Enabled: true,
 		},
+		Schedule: DefaultScheduleConfig(),
 	}
+}
+
+// DefaultScheduleConfig returns battery-friendly scheduled backup defaults.
+func DefaultScheduleConfig() *ScheduleConfig {
+	return &ScheduleConfig{
+		Enabled:           false,
+		Interval:          "6h",
+		MinBatteryPercent: 30,
+		SkipOnLowPower:    true,
+		VaultWIP:          true,
+		AutoCloudSync:     true,
+	}
+}
+
+// GetSchedule returns the active schedule config with defaults filled in.
+func (c *Config) GetSchedule() *ScheduleConfig {
+	def := DefaultScheduleConfig()
+	if c.Schedule == nil {
+		return def
+	}
+	out := *c.Schedule
+	if out.Interval == "" {
+		out.Interval = def.Interval
+	}
+	if out.MinBatteryPercent <= 0 {
+		out.MinBatteryPercent = def.MinBatteryPercent
+	}
+	return &out
 }
 
 func Load() (*Config, error) {

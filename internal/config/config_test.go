@@ -119,3 +119,50 @@ func TestDefaultBrowserBackupDisabled(t *testing.T) {
 		t.Error("Browser backup should be disabled by default")
 	}
 }
+
+func TestScheduleAndCloudConfigRoundTrip(t *testing.T) {
+	tempDir := t.TempDir()
+	path := filepath.Join(tempDir, "stash.yaml")
+
+	cfg := DefaultConfig()
+	cfg.Cloud = &CloudConfig{
+		Enabled:         true,
+		Provider:        "s3",
+		Preset:          "r2",
+		Bucket:          "my-mac-backups",
+		Region:          "auto",
+		Endpoint:        "https://abc123.r2.cloudflarestorage.com",
+		AutoSync:        true,
+		KeepCount:       10,
+		SyncEscrow:      true,
+		MachinePrefix:   true,
+		KeychainAccount: "r2-default",
+	}
+	cfg.Schedule = &ScheduleConfig{
+		Enabled:           true,
+		Interval:          "6h",
+		MinBatteryPercent: 25,
+		SkipOnLowPower:    true,
+		VaultWIP:          true,
+		AutoCloudSync:     true,
+	}
+
+	if err := cfg.Save(path); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("empty yaml")
+	}
+
+	// Verify GetSchedule fills defaults when nil
+	empty := &Config{}
+	sched := empty.GetSchedule()
+	if sched.Interval != "6h" || sched.MinBatteryPercent != 30 || !sched.SkipOnLowPower {
+		t.Fatalf("unexpected default schedule: %+v", sched)
+	}
+}

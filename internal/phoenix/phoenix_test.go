@@ -144,3 +144,75 @@ func TestSafeBranchName(t *testing.T) {
 		}
 	}
 }
+
+func TestRewriteHTTPSToSSH(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"https://github.com/HarshPatel5940/stash", "git@github.com:HarshPatel5940/stash.git"},
+		{"https://github.com/HarshPatel5940/stash.git", "git@github.com:HarshPatel5940/stash.git"},
+		{"https://harsh@github.com/HarshPatel5940/stash/", "git@github.com:HarshPatel5940/stash.git"},
+		{"https://gitlab.com/org/sub/repo", "git@gitlab.com:org/sub/repo.git"},
+		{"https://bitbucket.org/team/app.git", "git@bitbucket.org:team/app.git"},
+		{"git@github.com:HarshPatel5940/stash.git", "git@github.com:HarshPatel5940/stash.git"},
+		{"https://selfhosted.internal/foo/bar.git", "https://selfhosted.internal/foo/bar.git"},
+		{"/tmp/local.git", "/tmp/local.git"},
+	}
+	for _, tc := range cases {
+		if got := RewriteHTTPSToSSH(tc.in); got != tc.want {
+			t.Errorf("RewriteHTTPSToSSH(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestNonInteractiveGitEnv(t *testing.T) {
+	env := NonInteractiveGitEnv([]string{"PATH=/usr/bin", "GIT_TERMINAL_PROMPT=1"})
+	seen := map[string]string{}
+	for _, kv := range env {
+		for i := 0; i < len(kv); i++ {
+			if kv[i] == '=' {
+				seen[kv[:i]] = kv[i+1:]
+				break
+			}
+		}
+	}
+	if seen["GIT_TERMINAL_PROMPT"] != "0" {
+		t.Fatalf("expected GIT_TERMINAL_PROMPT=0, got %q", seen["GIT_TERMINAL_PROMPT"])
+	}
+	if seen["GCM_INTERACTIVE"] != "never" {
+		t.Fatalf("expected GCM_INTERACTIVE=never, got %q", seen["GCM_INTERACTIVE"])
+	}
+	if seen["GIT_SSH_COMMAND"] == "" {
+		t.Fatal("expected default GIT_SSH_COMMAND to be set")
+	}
+}
+
+func TestRehydrateReposProgressCallback(t *testing.T) {
+	tmp := t.TempDir()
+	guard := security.NewRestoreGuard(tmp)
+	repos := []gittracker.GitRepo{
+		{Path: filepath.Join(tmp, "a"), RemoteURL: ""},
+		{Path: filepath.Join(tmp, "b"), RemoteURL: "https://github.com/org/b.git"},
+	}
+
+	var calls int
+	var lastDone, lastTotal int
+	rep := RehydrateReposWithOptions(repos, nil, tmp, RehydrateOptions{
+		Concurrency: 2,
+		DryRun:      true,
+		Guard:       guard,
+		AuthMode:    GitAuthSSH,
+		OnProgress: func(done, total int, repoName, status string) {
+			calls++
+			lastDone = done
+			lastTotal = total
+		},
+	})
+	if calls != 2 || lastDone != 2 || lastTotal != 2 {
+		t.Fatalf("expected 2 progress callbacks (2/2), got calls=%d last=%d/%d", calls, lastDone, lastTotal)
+	}
+	if len(rep.ClonedRepos) != 1 || len(rep.SkippedRepos) != 1 {
+		t.Fatalf("unexpected dry-run report: %+v", rep)
+	}
+}

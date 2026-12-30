@@ -12,6 +12,7 @@ import (
 	"github.com/harshpatel5940/stash/internal/debuglog"
 	"github.com/harshpatel5940/stash/internal/drive"
 	"github.com/harshpatel5940/stash/internal/preflight"
+	"github.com/harshpatel5940/stash/internal/scheduler"
 	"github.com/harshpatel5940/stash/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -63,12 +64,40 @@ var driveStatusCmd = &cobra.Command{
 	RunE:    runDriveStatus,
 }
 
+var driveDaemonCmd = &cobra.Command{
+	Use:   "daemon",
+	Short: "Install, uninstall, or inspect the StartOnMount auto-sync LaunchAgent",
+	RunE:  runDriveDaemonStatus,
+}
+
+var driveDaemonInstallCmd = &cobra.Command{
+	Use:   "install",
+	Short: "Install and load the StartOnMount LaunchAgent",
+	RunE:  runDriveDaemonInstall,
+}
+
+var driveDaemonUninstallCmd = &cobra.Command{
+	Use:   "uninstall",
+	Short: "Unload and remove the StartOnMount LaunchAgent",
+	RunE:  runDriveDaemonUninstall,
+}
+
+var driveDaemonStatusCmd = &cobra.Command{
+	Use:   "status",
+	Short: "Check whether the StartOnMount LaunchAgent is installed",
+	RunE:  runDriveDaemonStatus,
+}
+
 func init() {
 	rootCmd.AddCommand(driveCmd)
 	driveCmd.AddCommand(driveRegisterCmd)
 	driveCmd.AddCommand(driveUnregisterCmd)
 	driveCmd.AddCommand(driveSyncCmd)
 	driveCmd.AddCommand(driveStatusCmd)
+	driveCmd.AddCommand(driveDaemonCmd)
+	driveDaemonCmd.AddCommand(driveDaemonInstallCmd)
+	driveDaemonCmd.AddCommand(driveDaemonUninstallCmd)
+	driveDaemonCmd.AddCommand(driveDaemonStatusCmd)
 
 	driveRegisterCmd.Flags().StringVar(&driveSubdir, "subdir", drive.DefaultSubdir, "Backup subdirectory on the drive")
 	driveRegisterCmd.Flags().BoolVar(&driveNoAuto, "no-auto", false, "Disable automatic sync on mount")
@@ -276,6 +305,16 @@ func runDriveSync(cmd *cobra.Command, args []string) error {
 	}
 
 	// On-mount or --backup-first: ensure we have a recent backup before mirroring
+	if driveOnMount {
+		release, acquired, err := scheduler.AcquireLock("")
+		if err == nil {
+			if !acquired {
+				debuglog.Infof("drive", "another backup is running; skipping on-mount trigger")
+				return nil
+			}
+			defer release()
+		}
+	}
 	latestBackup, _, age := findLatestBackupInfo(cfg.BackupDir)
 	shouldBackup := driveBackupFirst || (driveOnMount && (latestBackup == "" || age > 30*time.Minute))
 	if shouldBackup {
@@ -372,4 +411,37 @@ func driveKeepCount(cfg *config.Config) int {
 		return 2
 	}
 	return cfg.Backup.KeepCount
+}
+
+func runDriveDaemonInstall(cmd *cobra.Command, args []string) error {
+	exe, _ := os.Executable()
+	if exe == "" {
+		exe = "stash"
+	} else {
+		exe = drive.StableBinary(exe)
+	}
+	if err := drive.InstallLaunchAgent(exe, "", true); err != nil {
+		return err
+	}
+	plistPath, _ := drive.LaunchAgentPath()
+	ui.PrintSuccess("Installed StartOnMount auto-sync daemon: %s", plistPath)
+	return nil
+}
+
+func runDriveDaemonUninstall(cmd *cobra.Command, args []string) error {
+	if err := drive.UninstallLaunchAgent(""); err != nil {
+		return err
+	}
+	ui.PrintSuccess("Uninstalled StartOnMount auto-sync daemon")
+	return nil
+}
+
+func runDriveDaemonStatus(cmd *cobra.Command, args []string) error {
+	plistPath, _ := drive.LaunchAgentPath()
+	if _, err := os.Stat(plistPath); err == nil {
+		ui.PrintSuccess("StartOnMount auto-sync daemon: Active (%s)", plistPath)
+	} else {
+		ui.PrintWarning("StartOnMount auto-sync daemon: Not Installed (run 'stash drive daemon install')")
+	}
+	return nil
 }

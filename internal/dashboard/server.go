@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/harshpatel5940/stash/internal/debuglog"
+	"github.com/harshpatel5940/stash/internal/keychain"
 )
 
 //go:embed web/*
@@ -31,10 +32,13 @@ var webFS embed.FS
 
 // Options configures the local dashboard server.
 type Options struct {
-	Port      int
-	StashBin  string
-	Version   string
-	DebugMode bool
+	Port          int
+	StashBin      string
+	Version       string
+	DebugMode     bool
+	InAppMode     bool
+	KeychainStore keychain.Store
+	SkipLaunchctl bool
 }
 
 // Job tracks a live CLI command executed from the dashboard with SSE streaming.
@@ -234,11 +238,26 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/backups/inspect", s.requireAuth(s.handleBackupInspect))
 	s.mux.HandleFunc("/api/restore/interactive", s.requireAuth(s.handleInteractiveRestore))
 	s.mux.HandleFunc("/api/bloat", s.requireAuth(s.handleBloat))
+	s.mux.HandleFunc("/api/bloat/clean", s.requireAuth(s.handleBloatClean))
+	s.mux.HandleFunc("/api/bloat/reveal", s.requireAuth(s.handleBloatReveal))
 	s.mux.HandleFunc("/api/orphans/vault", s.requireAuth(s.handleVaultOrphans))
 	s.mux.HandleFunc("/api/git", s.requireAuth(s.handleGit))
+	s.mux.HandleFunc("/api/git/inspect", s.requireAuth(s.handleGitInspect))
+	s.mux.HandleFunc("/api/git/action", s.requireAuth(s.handleGitAction))
 	s.mux.HandleFunc("/api/drives", s.requireAuth(s.handleDrives))
 	s.mux.HandleFunc("/api/drives/register", s.requireAuth(s.handleDriveRegister))
 	s.mux.HandleFunc("/api/drives/unregister", s.requireAuth(s.handleDriveUnregister))
+	s.mux.HandleFunc("/api/drives/daemon", s.requireAuth(s.handleDriveDaemon))
+	s.mux.HandleFunc("/api/cloud", s.requireAuth(s.handleCloud))
+	s.mux.HandleFunc("/api/cloud/test", s.requireAuth(s.handleCloudTest))
+	s.mux.HandleFunc("/api/cloud/sync", s.requireAuth(s.handleCloudSync))
+	s.mux.HandleFunc("/api/cloud/backups", s.requireAuth(s.handleCloudBackups))
+	s.mux.HandleFunc("/api/cloud/pull", s.requireAuth(s.handleCloudPull))
+	s.mux.HandleFunc("/api/schedule", s.requireAuth(s.handleSchedule))
+	s.mux.HandleFunc("/api/system", s.requireAuth(s.handleSystem))
+	s.mux.HandleFunc("/api/system/init", s.requireAuth(s.handleSystemInit))
+	s.mux.HandleFunc("/api/system/login-item", s.requireAuth(s.handleSystemLoginItem))
+	s.mux.HandleFunc("/api/system/install-cli", s.requireAuth(s.handleSystemInstallCLI))
 	s.mux.HandleFunc("/api/key", s.requireAuth(s.handleKey))
 	s.mux.HandleFunc("/api/key/qr", s.requireAuth(s.handleKeyQR))
 	s.mux.HandleFunc("/api/key/escrow", s.requireAuth(s.handleKeyEscrow))

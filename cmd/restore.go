@@ -39,6 +39,7 @@ var (
 	restorePhase       string
 	restorePruneUnused bool
 	restorePlanFile    string
+	restoreGitAuth     string
 )
 
 type RestoreOptions struct {
@@ -90,6 +91,7 @@ func init() {
 	restoreCmd.Flags().StringVar(&restorePhase, "phase", "all", "Phoenix phase to run: 1, 2, 3, or all")
 	restoreCmd.Flags().BoolVar(&restorePruneUnused, "prune-unused", false, "Automatically skip stale/unused apps (>180d) and inactive repos (>1yr)")
 	restoreCmd.Flags().StringVar(&restorePlanFile, "plan-file", "", "Path to JSON interactive restore plan")
+	restoreCmd.Flags().StringVar(&restoreGitAuth, "git-auth", "", "Git auth for HTTPS remotes: ssh, gh, or https-skip-private")
 }
 
 func runRestore(cmd *cobra.Command, args []string) error {

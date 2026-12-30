@@ -14,14 +14,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/harshpatel5940/stash/internal/appstate"
 	"github.com/harshpatel5940/stash/internal/config"
 	"github.com/harshpatel5940/stash/internal/crypto"
 	"github.com/harshpatel5940/stash/internal/debuglog"
 	"github.com/harshpatel5940/stash/internal/drive"
 	"github.com/harshpatel5940/stash/internal/gittracker"
+	"github.com/harshpatel5940/stash/internal/packager"
 	"github.com/harshpatel5940/stash/internal/phoenix"
 	"github.com/harshpatel5940/stash/internal/preflight"
 	"github.com/harshpatel5940/stash/internal/qrcode"
+	"github.com/harshpatel5940/stash/internal/scheduler"
 )
 
 const (
@@ -259,25 +262,49 @@ func (s *Server) computeOverview(forceGit bool) (any, error) {
 		latest = &backups[0]
 	}
 
+	driveDaemonInstalled := false
+	if plistPath, err := drive.LaunchAgentPath(); err == nil {
+		if _, err := os.Stat(plistPath); err == nil {
+			driveDaemonInstalled = true
+		}
+	}
+	sc := cfg.GetSchedule()
+	cloudBucket := ""
+	cloudPreset := ""
+	cloudAutoSync := false
+	if cfg.Cloud != nil {
+		cloudBucket = cfg.Cloud.Bucket
+		cloudPreset = cfg.Cloud.Preset
+		cloudAutoSync = cfg.Cloud.AutoSync
+	}
+
 	return map[string]any{
-		"version":           s.opts.Version,
-		"hostname":          hostname,
-		"home_dir":          homeDir,
-		"backup_dir":        cfg.BackupDir,
-		"readiness_score":   score,
-		"blockers":          blockers,
-		"disk_total_bytes":  diskTotal,
-		"disk_used_bytes":   diskUsed,
-		"disk_free_bytes":   diskFree,
-		"has_key":           hasKey,
-		"has_escrow":        hasEscrow,
-		"backup_count":      len(backups),
-		"latest_backup":     latest,
-		"git_total":         gitTotal,
-		"git_attention":     gitAttention,
-		"drives_registered": len(cfg.Drives),
-		"drives_mounted":    len(mountedDrives),
-		"cloud_enabled":     cfg.Cloud != nil && cfg.Cloud.Enabled,
+		"version":                   s.opts.Version,
+		"hostname":                  hostname,
+		"home_dir":                  homeDir,
+		"backup_dir":                cfg.BackupDir,
+		"readiness_score":           score,
+		"blockers":                  blockers,
+		"disk_total_bytes":          diskTotal,
+		"disk_used_bytes":           diskUsed,
+		"disk_free_bytes":           diskFree,
+		"has_key":                   hasKey,
+		"has_escrow":                hasEscrow,
+		"backup_count":              len(backups),
+		"latest_backup":             latest,
+		"git_total":                 gitTotal,
+		"git_attention":             gitAttention,
+		"drives_registered":         len(cfg.Drives),
+		"drives_mounted":            len(mountedDrives),
+		"drive_daemon_installed":    driveDaemonInstalled,
+		"cloud_enabled":             cfg.Cloud != nil && cfg.Cloud.Enabled,
+		"cloud_bucket":              cloudBucket,
+		"cloud_preset":              cloudPreset,
+		"cloud_auto_sync":           cloudAutoSync,
+		"schedule_daemon_installed": scheduler.IsInstalled(""),
+		"schedule_interval":         sc.Interval,
+		"power":                     scheduler.CurrentPowerStatus(),
+		"needs_onboarding":          appstate.NeedsOnboarding(homeDir),
 	}, nil
 }
 
@@ -1001,39 +1028,48 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Action       string `json:"action"`
-		Backup       string `json:"backup"`
-		Message      string `json:"message"`
-		VaultWIP     bool   `json:"vault_wip"`
-		Incremental  bool   `json:"incremental"`
-		SkipBrowsers bool   `json:"skip_browsers"`
-		DryRun       bool   `json:"dry_run"`
-		Phase        string `json:"phase"`
-		PruneUnused  bool   `json:"prune_unused"`
-		Passphrase   string `json:"passphrase"`
-		Drive        string `json:"drive"`
-		BackupFirst  bool   `json:"backup_first"`
-		Verify       bool   `json:"verify"`
-		Debug        bool   `json:"debug"`
+		Action        string `json:"action"`
+		Backup        string `json:"backup"`
+		Message       string `json:"message"`
+		VaultWIP      bool   `json:"vault_wip"`
+		Incremental   bool   `json:"incremental"`
+		SkipBrowsers  bool   `json:"skip_browsers"`
+		DryRun        bool   `json:"dry_run"`
+		Phase         string `json:"phase"`
+		PruneUnused   bool   `json:"prune_unused"`
+		Passphrase    string `json:"passphrase"`
+		GitAuth       string `json:"git_auth"`
+		AdminPassword string `json:"admin_password"`
+		Drive         string `json:"drive"`
+		BackupFirst   bool   `json:"backup_first"`
+		Verify        bool   `json:"verify"`
+		Debug         bool   `json:"debug"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
 
-	if isFlagLike(req.Backup) || isFlagLike(req.Drive) || isFlagLike(req.Phase) {
-		writeJSONError(w, http.StatusBadRequest, "invalid backup, drive or phase value")
+	if isFlagLike(req.Backup) || isFlagLike(req.Drive) || isFlagLike(req.Phase) || isFlagLike(req.GitAuth) {
+		writeJSONError(w, http.StatusBadRequest, "invalid backup, drive, phase or git_auth value")
 		return
 	}
 
 	var args []string
 	var env []string
 	var title string
+	var askSess *packager.AskpassSession
 
 	switch req.Action {
 	case "init":
 		title = "Initialize Stash"
 		args = []string{"init", "--skip-deps"}
+	case "init-deps":
+		title = "Install Minimal Helpers (Homebrew, mas, dockutil, terminal-notifier)"
+		args = []string{"init"}
+	case "cloud-sync":
+		title = "Sync Backups to Cloud"
+		args = []string{"sync", "up", "--verbose"}
 	case "backup":
 		title = "Create Backup"
 		args = []string{"backup", "-v"}
@@ -1094,8 +1130,17 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 		if req.PruneUnused {
 			args = append(args, "--prune-unused")
 		}
+		if strings.TrimSpace(req.GitAuth) != "" {
+			args = append(args, "--git-auth", strings.TrimSpace(req.GitAuth))
+		}
 		if req.Passphrase != "" {
 			env = append(env, passphraseEnv+"="+req.Passphrase)
+		}
+		if req.AdminPassword != "" && !req.DryRun {
+			if sess, err := packager.NewAskpassSession([]byte(req.AdminPassword), s.opts.StashBin); err == nil {
+				askSess = sess
+				env = append(env, sess.Env()...)
+			}
 		}
 	default:
 		writeJSONError(w, http.StatusBadRequest, "unsupported action: "+req.Action)
@@ -1108,8 +1153,17 @@ func (s *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.startJob(title, args, env...)
 	if err != nil {
+		if askSess != nil {
+			_ = askSess.Close()
+		}
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if askSess != nil {
+		go func(sess *packager.AskpassSession, done <-chan struct{}) {
+			<-done
+			_ = sess.Close()
+		}(askSess, job.Done())
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"job_id": job.ID,

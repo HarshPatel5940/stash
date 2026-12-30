@@ -15,7 +15,9 @@ import (
 
 // Installer provides progress-wrapped package installation
 type Installer struct {
-	verbose bool
+	verbose        bool
+	askpass        *AskpassSession
+	promptPassword PasswordPromptFunc
 }
 
 // BrewInstallError captures brew bundle failure details for restore summaries.
@@ -39,6 +41,28 @@ func (e *BrewInstallError) Unwrap() error {
 // NewInstaller creates a new package installer
 func NewInstaller(verbose bool) *Installer {
 	return &Installer{verbose: verbose}
+}
+
+// SetAskpassSession attaches an already-authenticated AskpassSession (for example
+// from the Fyne GUI or a multi-step restore) so casks reuse it without prompting again.
+func (i *Installer) SetAskpassSession(sess *AskpassSession) {
+	i.askpass = sess
+}
+
+// SetPasswordPrompt overrides the default TTY password prompt (used by GUI callers).
+func (i *Installer) SetPasswordPrompt(fn PasswordPromptFunc) {
+	i.promptPassword = fn
+}
+
+// buildBrewEnv merges HOMEBREW non-interactive defaults with any active SUDO_ASKPASS env.
+func buildBrewEnv(base []string, sess *AskpassSession) []string {
+	env := make([]string, 0, len(base)+4)
+	env = append(env, base...)
+	env = append(env, "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1")
+	if sess != nil {
+		env = append(env, sess.Env()...)
+	}
+	return env
 }
 
 func (i *Installer) InstallBrewPackages(brewfilePath string) error {
@@ -66,8 +90,6 @@ func (i *Installer) InstallBrewPackages(brewfilePath string) error {
 		_ = os.Remove(filepath.Join(brewPrefix, "var", "homebrew", "locks", "update"))
 	}
 
-	env := append(os.Environ(), "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1")
-
 	// Group counts for the user-facing summary line.
 	var taps, brews, casks, masApps int
 	for _, it := range items {
@@ -85,10 +107,21 @@ func (i *Installer) InstallBrewPackages(brewfilePath string) error {
 	fmt.Printf("  Installing %d Brewfile entries (%d taps, %d brews, %d casks, %d MAS)...\n",
 		len(items), taps, brews, casks, masApps)
 
-	if casks > 0 {
-		stopSudo := WarmSudo("Some casks need admin rights. Enter your password once (not stored):")
-		defer stopSudo()
+	activeAskpass := i.askpass
+	if casks > 0 && activeAskpass == nil {
+		sess, err := StartAskpassSession(
+			"Some casks need admin rights. Enter your password once (kept in memory only, never stored):",
+			i.promptPassword,
+		)
+		if err != nil {
+			fmt.Printf("  ⚠️  Admin elevation skipped (%v); casks needing sudo may fail.\n", err)
+		} else if sess != nil {
+			activeAskpass = sess
+			defer func() { _ = sess.Close() }()
+		}
 	}
+
+	env := buildBrewEnv(os.Environ(), activeAskpass)
 
 	bar := ui.NewProgressBar(len(items), "Homebrew")
 

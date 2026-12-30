@@ -11,8 +11,10 @@
     bloat: ["Disk Space & Loose Files", "Find what is eating disk space and personal files that are not backed up anywhere else."],
     git: ["Git Repositories", "Uncommitted changes, stashes, and unpushed commits you would lose in a wipe."],
     drives: ["External Drives", "Plug in a registered drive and backups sync to it automatically."],
+    cloud: ["Cloud & Schedule", "Configure S3/R2/B2 auto-backup with Keychain credentials and battery-aware scheduling."],
     key: ["Recovery Key", "Protect your backup key with a passphrase, or print a QR recovery card."],
     finish: ["After Restore", "Re-grant macOS permissions your apps need, one pane at a time."],
+    settings: ["Settings", "Launch at login, CLI symlink, and minimal macOS helper bootstrap."],
     logs: ["Logs", "Diagnostic logs with secrets removed, safe to attach to a bug report."]
   };
 
@@ -26,6 +28,21 @@
   const TAB_CLIENT_TTL_MS = 30000;
 
   const $ = (id) => document.getElementById(id);
+
+  // Theme switcher (Light default / Auto / Dark / Dusk) persisted in localStorage
+  function applyTheme(mode) {
+    const valid = ["light", "auto", "dark", "dusk"].includes(mode) ? mode : "light";
+    document.documentElement.dataset.theme = valid;
+    try { localStorage.setItem("stash_theme", valid); } catch (_) {}
+    document.querySelectorAll("#theme-switcher .theme-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.themeChoice === valid);
+    });
+  }
+  const savedTheme = (() => { try { return localStorage.getItem("stash_theme") || "light"; } catch (_) { return "light"; } })();
+  applyTheme(savedTheme);
+  document.querySelectorAll("#theme-switcher .theme-btn").forEach((b) => {
+    b.addEventListener("click", () => applyTheme(b.dataset.themeChoice));
+  });
 
   function fmtBytes(b) {
     if (!b || b <= 0) return "0 B";
@@ -110,10 +127,18 @@
     tabs.forEach((t) => delete tabLoadedAt[t]);
   }
 
+  // Expose hooks for native Stash.app macOS Menu Bar actions
+  window.stashNavigate = (tab) => switchTab(tab);
+  window.stashRunQuickAction = (action) => {
+    if (action === "backup") runJob({ action: "backup", vault_wip: true });
+    else if (action === "cloud-sync") runJob({ action: "cloud-sync" }, () => loadCloudAndSchedule(true));
+    else if (action === "drive-sync") runJob({ action: "drive-sync", verify: true }, () => loadDrives(true));
+  };
+
   // Background prefetcher: warms all other tabs right after initial paint so first click on ANY tab is 0ms!
   function prefetchAllTabsInBackground() {
     setTimeout(() => {
-      ["backups", "drives", "key", "git", "bloat", "finish", "logs"].forEach((t, idx) => {
+      ["backups", "cloud", "drives", "key", "git", "bloat", "finish", "settings", "logs"].forEach((t, idx) => {
         setTimeout(() => {
           if (!tabLoadedAt[t]) loadTab(t, false, true);
         }, idx * 180);
@@ -240,6 +265,9 @@
       fill.style.width = pct + "%";
       fill.classList.toggle("danger", pct >= 85);
 
+      const onb = $("onboarding-banner");
+      if (onb) onb.hidden = !d.needs_onboarding;
+
       $("badge-backups").textContent = d.backup_count;
       if (d.latest_backup) {
         $("kpi-backup").textContent = fmtBytes(d.latest_backup.size);
@@ -247,6 +275,19 @@
       } else {
         $("kpi-backup").textContent = "None";
         $("kpi-backup-sub").textContent = "Run your first backup";
+      }
+
+      if ($("kpi-cloud")) {
+        if (d.cloud_enabled) {
+          $("kpi-cloud").textContent = d.schedule_daemon_installed ? `Auto (${d.schedule_interval || "6h"})` : "Connected";
+          $("kpi-cloud-sub").textContent = d.cloud_bucket ? `Bucket: ${d.cloud_bucket}` : "S3-compatible";
+        } else if (d.schedule_daemon_installed) {
+          $("kpi-cloud").textContent = `Local (${d.schedule_interval || "6h"})`;
+          $("kpi-cloud-sub").textContent = "Add R2 / B2 / S3 for cloud";
+        } else {
+          $("kpi-cloud").textContent = "Not Set";
+          $("kpi-cloud-sub").textContent = "Configure R2 / B2 / S3";
+        }
       }
 
       $("kpi-git").textContent = d.git_attention === 0 ? `${d.git_total} Clean` : `${d.git_attention} Attention`;
@@ -670,13 +711,44 @@
           const pct = Math.max(4, Math.round((it.bytes / maxB) * 100));
           const row = document.createElement("div");
           row.className = "bloat-row";
+          const cleanBtnHTML = it.cleanable
+            ? `<button class="btn btn-xs btn-primary" data-clean-id="${esc(it.id)}">Clean now</button>`
+            : "";
           row.innerHTML = `
             <div class="bloat-meta">
-              <span><strong>${esc(it.name)}</strong> <span class="muted">• ${esc(it.reclaim_hint)}</span></span>
-              <strong>${fmtBytes(it.bytes)}</strong>
+              <div class="bloat-title-col">
+                <strong>${esc(it.name)}</strong>
+                <span class="bloat-hint">${esc(it.reclaim_hint)}</span>
+              </div>
+              <div class="bloat-right">
+                <span class="bloat-size">${fmtBytes(it.bytes)}</span>
+                ${cleanBtnHTML}
+                <button class="btn btn-xs btn-ghost" data-reveal-path="${esc(it.path)}">Finder</button>
+              </div>
             </div>
             <div class="bloat-track"><div class="bloat-fill" style="width:${pct}%"></div></div>
           `;
+          const cleanBtn = row.querySelector("[data-clean-id]");
+          if (cleanBtn) {
+            cleanBtn.addEventListener("click", async () => {
+              if (it.confirm_text && !confirm(it.confirm_text)) return;
+              cleanBtn.disabled = true;
+              cleanBtn.textContent = "Cleaning...";
+              try {
+                const r = await api("/api/bloat/clean", { method: "POST", body: { id: it.id } });
+                toast(`Cleaned ${it.name}${r.output ? ": " + r.output.split("\n")[0] : ""}`);
+                loadBloat(true);
+                loadOverview(true, true);
+              } catch (err) {
+                toast("Clean failed: " + err.message, "err");
+                cleanBtn.disabled = false;
+                cleanBtn.textContent = "Clean now";
+              }
+            });
+          }
+          row.querySelector("[data-reveal-path]").addEventListener("click", async () => {
+            await api("/api/bloat/reveal", { method: "POST", body: { path: it.path } });
+          });
           barsEl.appendChild(row);
         });
       }
@@ -721,13 +793,70 @@
     }
   }
 
+  let activeGitRepo = null;
+
+  async function openGitWorkbench(repo) {
+    activeGitRepo = repo;
+    const wb = $("git-workbench");
+    wb.hidden = false;
+    $("git-wb-title").textContent = repo.short_path.split("/").pop() || repo.short_path;
+    $("git-wb-path").textContent = `${repo.short_path} (${repo.branch || "HEAD"})`;
+    $("git-wb-output").textContent = "Inspecting git status and diff...";
+    $("git-wb-msg").value = repo.dirty ? "wip: save changes before backup" : "";
+    wb.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    try {
+      const info = await api(`/api/git/inspect?path=${encodeURIComponent(repo.path)}`);
+      const sections = [];
+      if (info.status) sections.push("Status:\n" + info.status);
+      if (info.diff) sections.push("Diff summary:\n" + info.diff);
+      if (info.unpushed) sections.push("Unpushed commits:\n" + info.unpushed);
+      $("git-wb-output").textContent = sections.join("\n\n") || "Working tree is clean.";
+    } catch (err) {
+      $("git-wb-output").textContent = "Inspect error: " + err.message;
+    }
+  }
+
+  async function runGitQuickAction(action, repoPath, message = "", btn = null) {
+    const origText = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Working...";
+    }
+    try {
+      const r = await api("/api/git/action", { method: "POST", body: { action, path: repoPath, message } });
+      if (action === "push_all") {
+        const failNote = (r.failed && r.failed.length) ? ` (${r.failed.length} failed)` : "";
+        toast(`Pushed ${r.pushed || 0} repo(s)${failNote}`);
+      } else if (action !== "open_finder" && action !== "open_terminal") {
+        toast(`Git ${action.replace("_", " & ")} succeeded`);
+      }
+      if (action !== "open_finder" && action !== "open_terminal") {
+        await loadGit(true);
+        loadOverview(true, true);
+        if (activeGitRepo && activeGitRepo.path === repoPath) {
+          const updated = cachedGitRepos.find((x) => x.path === repoPath);
+          if (updated) openGitWorkbench(updated);
+          else $("git-workbench").hidden = true;
+        }
+      }
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+  }
+
   function renderGitTable() {
     const onlyAttn = $("git-only-attention").checked;
     const list = onlyAttn ? cachedGitRepos.filter((r) => r.needs_attention) : cachedGitRepos;
     const tbody = $("git-tbody");
     tbody.innerHTML = "";
     if (list.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="4" class="muted">${onlyAttn ? "All repositories are clean & pushed!" : "No repositories found."}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="4" class="muted">${onlyAttn ? "All repositories are clean and pushed." : "No repositories found."}</td></tr>`;
       return;
     }
     list.forEach((r) => {
@@ -740,12 +869,32 @@
       if (pills.length === 0) pills.push(`<span class="pill ok">clean</span>`);
 
       const tr = document.createElement("tr");
+      const canPush = !r.local_only && r.remote_url && (r.unpushed_count > 0 || !r.has_upstream);
       tr.innerHTML = `
-        <td class="mono">${esc(r.short_path)}</td>
+        <td>
+          <div class="mono">${esc(r.short_path)}</div>
+          <div class="muted" style="font-size:11.5px">${esc(r.remote_url || "local only")}</div>
+        </td>
         <td><code>${esc(r.branch || "-")}</code></td>
         <td><div class="btn-row">${pills.join("")}</div></td>
-        <td class="mono muted">${esc(r.remote_url || "none")}</td>
+        <td>
+          <div class="btn-row">
+            ${canPush ? `<button class="btn btn-xs btn-primary" data-git-push>Push</button>` : ""}
+            ${r.dirty ? `<button class="btn btn-xs btn-secondary" data-git-commit>Commit &amp; Push</button>` : ""}
+            ${r.dirty ? `<button class="btn btn-xs btn-ghost" data-git-stash>Stash</button>` : ""}
+            <button class="btn btn-xs btn-ghost" data-git-inspect>Diff</button>
+            <button class="btn btn-xs btn-ghost" data-git-term>Terminal</button>
+          </div>
+        </td>
       `;
+      tr.querySelector("[data-git-push]")?.addEventListener("click", (ev) => runGitQuickAction("push", r.path, "", ev.currentTarget));
+      tr.querySelector("[data-git-commit]")?.addEventListener("click", () => {
+        openGitWorkbench(r);
+        setTimeout(() => $("git-wb-msg")?.focus(), 80);
+      });
+      tr.querySelector("[data-git-stash]")?.addEventListener("click", (ev) => runGitQuickAction("stash", r.path, "", ev.currentTarget));
+      tr.querySelector("[data-git-inspect]")?.addEventListener("click", () => openGitWorkbench(r));
+      tr.querySelector("[data-git-term]")?.addEventListener("click", () => runGitQuickAction("open_terminal", r.path));
       tbody.appendChild(tr);
     });
   }
@@ -757,6 +906,11 @@
       const dp = $("daemon-status-pill");
       dp.textContent = d.daemon_installed ? "StartOnMount Daemon: Active" : "StartOnMount Daemon: Not Installed";
       dp.className = "pill " + (d.daemon_installed ? "ok" : "warn");
+      const toggleBtn = $("btn-toggle-drive-daemon");
+      if (toggleBtn) {
+        toggleBtn.dataset.installed = d.daemon_installed ? "1" : "0";
+        toggleBtn.textContent = d.daemon_installed ? "Uninstall Daemon" : "Install StartOnMount Daemon";
+      }
 
       const grid = $("drives-grid");
       grid.innerHTML = "";
@@ -926,14 +1080,150 @@
     }
   }
 
+  let cloudPresetsCache = [];
+
+  function selectCloudPreset(id, fillDefaults = false) {
+    $("cloud-preset").value = id;
+    document.querySelectorAll("#cloud-preset-grid .preset-card").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.preset === id);
+    });
+    const p = cloudPresetsCache.find((x) => x.id === id);
+    if (p) {
+      $("cloud-preset-help").textContent = p.help_text || "";
+      if (p.endpoint_placeholder) $("cloud-endpoint").placeholder = p.endpoint_placeholder;
+      else $("cloud-endpoint").placeholder = "Leave blank for AWS S3";
+      if (fillDefaults && p.default_region) {
+        $("cloud-region").value = p.default_region;
+      }
+    }
+  }
+
+  function selectScheduleInterval(val) {
+    $("sched-interval").value = val;
+    document.querySelectorAll("#sched-interval-group .segment-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.interval === val);
+    });
+  }
+
+  async function loadCloudAndSchedule(force = false, silent = false) {
+    try {
+      const [c, s] = await Promise.all([api("/api/cloud"), api("/api/schedule")]);
+      tabLoadedAt.cloud = Date.now();
+      cloudPresetsCache = c.presets || [];
+      const cc = c.cloud || {};
+      selectCloudPreset(cc.preset || "r2", false);
+      $("cloud-bucket").value = cc.bucket || "";
+      $("cloud-region").value = cc.region || "auto";
+      $("cloud-endpoint").value = cc.endpoint || "";
+      $("cloud-prefix").value = cc.prefix || "";
+      $("cloud-enabled").checked = !!cc.enabled;
+      $("cloud-auto-sync").checked = !!cc.auto_sync;
+      $("cloud-machine-prefix").checked = cc.machine_prefix !== false;
+      $("cloud-sync-escrow").checked = cc.sync_escrow !== false;
+      $("cloud-prefix-preview").textContent = c.effective_prefix ? `Path prefix: ${c.effective_prefix}/` : "";
+      const cp = $("cloud-cred-pill");
+      cp.textContent = c.has_credentials ? "Keychain: Saved ✓" : "Keychain: Not Set";
+      cp.className = "pill " + (c.has_credentials ? "ok" : "warn");
+
+      const sc = s.schedule || {};
+      $("sched-enabled").checked = !!s.daemon_installed;
+      selectScheduleInterval(sc.interval || "6h");
+      $("sched-min-batt").value = sc.min_battery_percent || 30;
+      $("sched-skip-low-power").checked = sc.skip_on_low_power !== false;
+      $("sched-auto-cloud").checked = sc.auto_cloud_sync !== false;
+      const sp = $("sched-daemon-pill");
+      sp.textContent = s.daemon_installed ? "Scheduler: Active" : "Scheduler: Not Installed";
+      sp.className = "pill " + (s.daemon_installed ? "ok" : "warn");
+
+      const pw = s.power || {};
+      const pp = $("sched-power-pill");
+      if (pw.known) {
+        const src = pw.on_ac ? "AC Power" : "Battery";
+        pp.textContent = `${src} · ${pw.battery_percent}%${pw.low_power_mode ? " (Low Power)" : ""}`;
+        pp.className = "pill " + (pw.on_ac ? "ok" : pw.low_power_mode ? "warn" : "info");
+      } else {
+        pp.textContent = "Power: Desktop";
+      }
+
+      const st = s.state || {};
+      const parts = [];
+      if (st.last_success) parts.push("Last backup: " + new Date(st.last_success).toLocaleString());
+      if (st.deferred_reason) parts.push(st.deferred_reason);
+      if (st.last_error) parts.push("Error: " + st.last_error);
+      $("sched-status-note").textContent = parts.join(" • ") || "Ready for scheduled runs.";
+    } catch (err) {
+      if (!silent) toast("Cloud/Schedule error: " + err.message, "err");
+    }
+  }
+
+  async function loadCloudBackups() {
+    const tbody = $("cloud-backups-tbody");
+    tbody.innerHTML = `<tr><td colspan="4" class="muted">Fetching backups from cloud bucket...</td></tr>`;
+    try {
+      const d = await api("/api/cloud/backups");
+      $("cloud-escrow-pill").hidden = !d.has_escrow;
+      if (!d.configured) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted">Save your bucket settings above first.</td></tr>`;
+        return;
+      }
+      const list = d.backups || [];
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted">No backups found in ${esc(d.bucket)} yet.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = "";
+      list.forEach((b) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td class="mono">${esc(b.name)}</td>
+          <td>${fmtBytes(b.size)}</td>
+          <td class="muted">${b.last_modified ? new Date(b.last_modified).toLocaleString() : "-"}</td>
+          <td><button class="btn btn-xs btn-secondary" data-pull="${esc(b.name)}">Pull to Mac</button></td>
+        `;
+        tr.querySelector("[data-pull]").addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          btn.textContent = "Downloading...";
+          try {
+            const r = await api("/api/cloud/pull", { method: "POST", body: { name: b.name } });
+            toast(`Downloaded ${r.name}${r.escrow_pulled ? " + stash-key.age" : ""}! Ready to restore.`);
+            loadBackups(true, true);
+            switchTab("backups");
+          } catch (err) {
+            toast("Download failed: " + err.message, "err");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "Pull to Mac";
+          }
+        });
+        tbody.appendChild(tr);
+      });
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="4" class="muted">Error: ${esc(err.message)}</td></tr>`;
+    }
+  }
+
+  async function loadSettings(force = false, silent = false) {
+    try {
+      const d = await api("/api/system");
+      tabLoadedAt.settings = Date.now();
+      $("sys-login-item").checked = !!d.launch_at_login;
+      $("sys-cli-path").textContent = "Resolved CLI: " + (d.cli_path || "stash");
+    } catch (err) {
+      if (!silent) toast("Settings error: " + err.message, "err");
+    }
+  }
+
   function loadTab(tab, force = false, silent = false) {
     if (tab === "overview") return loadOverview(force, silent);
     if (tab === "backups") return loadBackups(force, silent);
     if (tab === "bloat") return loadBloat(force, silent);
     if (tab === "git") return loadGit(force, silent);
     if (tab === "drives") return loadDrives(force, silent);
+    if (tab === "cloud") return loadCloudAndSchedule(force, silent);
     if (tab === "key") return loadKey(force, silent);
     if (tab === "finish") return loadFinish(force, silent);
+    if (tab === "settings") return loadSettings(force, silent);
     if (tab === "logs") return loadLogs(force, silent);
   }
 
@@ -972,14 +1262,62 @@
   $("btn-phoenix-run").addEventListener("click", () => {
     const b = $("phoenix-backup-select").value || "1";
     if (!confirm(`Run full restore using ${b}? This will restore files and install selected packages.`)) return;
+    const adminPass = $("phoenix-admin-pass").value;
+    $("phoenix-admin-pass").value = "";
     runJob({
       action: "phoenix",
       backup: b,
       phase: $("phoenix-phase").value,
       prune_unused: $("phoenix-prune").checked,
       passphrase: $("phoenix-passphrase").value,
+      git_auth: $("phoenix-git-auth").value,
+      admin_password: adminPass,
       dry_run: false
     });
+  });
+
+  $("btn-onboard-init")?.addEventListener("click", async () => {
+    try {
+      await api("/api/system/init", { method: "POST" });
+      toast("Initialized ~/.stash.yaml and ~/.stash.key ✓");
+      loadOverview(true);
+      loadKey(true, true);
+    } catch (err) {
+      toast("Init error: " + err.message, "err");
+    }
+  });
+  $("btn-onboard-deps")?.addEventListener("click", () => {
+    runJob({ action: "init-deps" }, () => loadOverview(true));
+  });
+
+  document.querySelectorAll("#cloud-preset-grid .preset-card").forEach((btn) => {
+    btn.addEventListener("click", () => selectCloudPreset(btn.dataset.preset, true));
+  });
+  document.querySelectorAll("#sched-interval-group .segment-btn").forEach((btn) => {
+    btn.addEventListener("click", () => selectScheduleInterval(btn.dataset.interval));
+  });
+  $("btn-cloud-list-refresh")?.addEventListener("click", loadCloudBackups);
+
+  $("sys-login-item")?.addEventListener("change", async (ev) => {
+    try {
+      const r = await api("/api/system/login-item", { method: "POST", body: { enabled: ev.target.checked } });
+      toast(r.launch_at_login ? "Stash will start quietly in menu bar at login" : "Launch at login disabled");
+    } catch (err) {
+      toast("Login item error: " + err.message, "err");
+      ev.target.checked = !ev.target.checked;
+    }
+  });
+  $("btn-sys-install-cli")?.addEventListener("click", async () => {
+    try {
+      const r = await api("/api/system/install-cli", { method: "POST" });
+      toast("Installed `stash` CLI symlink at " + r.installed_path);
+      loadSettings(true);
+    } catch (err) {
+      toast("CLI install error: " + err.message, "err");
+    }
+  });
+  $("btn-sys-bootstrap")?.addEventListener("click", () => {
+    runJob({ action: "init-deps" });
   });
 
   $("btn-vault-orphans").addEventListener("click", async () => {
@@ -996,6 +1334,110 @@
 
   $("git-only-attention").addEventListener("change", renderGitTable);
   $("btn-git-vault-backup").addEventListener("click", () => runJob({ action: "backup", vault_wip: true }));
+  $("btn-git-push-all")?.addEventListener("click", (ev) => runGitQuickAction("push_all", "", "", ev.currentTarget));
+  $("btn-git-wb-close")?.addEventListener("click", () => { $("git-workbench").hidden = true; activeGitRepo = null; });
+  $("btn-git-wb-finder")?.addEventListener("click", () => activeGitRepo && runGitQuickAction("open_finder", activeGitRepo.path));
+  $("btn-git-wb-term")?.addEventListener("click", () => activeGitRepo && runGitQuickAction("open_terminal", activeGitRepo.path));
+  $("btn-git-wb-commit-push")?.addEventListener("click", (ev) => activeGitRepo && runGitQuickAction("commit_push", activeGitRepo.path, $("git-wb-msg").value, ev.currentTarget));
+  $("btn-git-wb-commit")?.addEventListener("click", (ev) => activeGitRepo && runGitQuickAction("commit", activeGitRepo.path, $("git-wb-msg").value, ev.currentTarget));
+  $("btn-git-wb-push")?.addEventListener("click", (ev) => activeGitRepo && runGitQuickAction("push", activeGitRepo.path, "", ev.currentTarget));
+  $("btn-git-wb-stash")?.addEventListener("click", (ev) => activeGitRepo && runGitQuickAction("stash", activeGitRepo.path, "", ev.currentTarget));
+
+  $("btn-clean-safe-caches")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Cleaning caches...";
+    const safeIDs = ["npm-cache", "pnpm-store", "brew-cache", "go-cache"];
+    let cleaned = 0;
+    for (const id of safeIDs) {
+      try {
+        await api("/api/bloat/clean", { method: "POST", body: { id } });
+        cleaned++;
+      } catch (_) {}
+    }
+    btn.disabled = false;
+    btn.textContent = "Clean safe caches";
+    toast(cleaned > 0 ? `Cleaned ${cleaned} developer cache(s)` : "No cleanable safe caches found");
+    loadBloat(true);
+    loadOverview(true, true);
+  });
+
+  $("btn-toggle-drive-daemon").addEventListener("click", async () => {
+    const installed = $("btn-toggle-drive-daemon").dataset.installed === "1";
+    const action = installed ? "uninstall" : "install";
+    try {
+      await api("/api/drives/daemon", { method: "POST", body: { action } });
+      toast(installed ? "StartOnMount daemon uninstalled" : "StartOnMount daemon installed & active");
+      loadDrives(true);
+    } catch (err) {
+      toast("Daemon error: " + err.message, "err");
+    }
+  });
+  $("btn-cloud-save").addEventListener("click", async () => {
+    try {
+      await api("/api/cloud", {
+        method: "POST",
+        body: {
+          enabled: $("cloud-enabled").checked,
+          preset: $("cloud-preset").value,
+          bucket: $("cloud-bucket").value.trim(),
+          region: $("cloud-region").value.trim(),
+          endpoint: $("cloud-endpoint").value.trim(),
+          prefix: $("cloud-prefix").value.trim(),
+          auto_sync: $("cloud-auto-sync").checked,
+          keep_count: 10,
+          sync_escrow: $("cloud-sync-escrow").checked,
+          machine_prefix: $("cloud-machine-prefix").checked,
+          access_key_id: $("cloud-access-key").value.trim(),
+          secret_access_key: $("cloud-secret-key").value.trim()
+        }
+      });
+      $("cloud-access-key").value = "";
+      $("cloud-secret-key").value = "";
+      toast("Cloud settings saved");
+      loadCloudAndSchedule(true);
+    } catch (err) {
+      toast("Cloud save error: " + err.message, "err");
+    }
+  });
+  $("btn-cloud-test").addEventListener("click", async () => {
+    try {
+      const r = await api("/api/cloud/test", { method: "POST" });
+      toast(`Connected to ${r.provider} (${r.bucket})`);
+    } catch (err) {
+      toast("Connection test failed: " + err.message, "err");
+    }
+  });
+  $("btn-cloud-sync-now").addEventListener("click", async () => {
+    try {
+      const r = await api("/api/cloud/sync", { method: "POST" });
+      setDrawerOpen(true);
+      $("terminal-output").textContent = "";
+      $("job-status-dot").className = "status-dot running";
+      streamJobByID(r.job_id, r.title, () => loadCloudAndSchedule(true));
+    } catch (err) {
+      toast("Cloud sync error: " + err.message, "err");
+    }
+  });
+  $("btn-sched-save").addEventListener("click", async () => {
+    try {
+      await api("/api/schedule", {
+        method: "POST",
+        body: {
+          enabled: $("sched-enabled").checked,
+          interval: $("sched-interval").value,
+          min_battery_percent: parseInt($("sched-min-batt").value, 10) || 30,
+          skip_on_low_power: $("sched-skip-low-power").checked,
+          vault_wip: true,
+          auto_cloud_sync: $("sched-auto-cloud").checked
+        }
+      });
+      toast("Schedule updated");
+      loadCloudAndSchedule(true);
+    } catch (err) {
+      toast("Schedule error: " + err.message, "err");
+    }
+  });
 
   $("btn-sync-all-drives").addEventListener("click", () => runJob({ action: "drive-sync", verify: true }, () => loadDrives(true)));
   $("btn-register-drive").addEventListener("click", () => {

@@ -486,6 +486,17 @@ func runBackup(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Auto-upload to configured cloud storage if enabled
+	if !backupDryRun && cfg.Cloud != nil && cfg.Cloud.Enabled && cfg.Cloud.AutoSync {
+		backupFullPath := filepath.Join(cfg.BackupDir, backupName)
+		ui.PrintInfo("Auto-syncing backup to cloud storage...")
+		if err := syncBackupAndEscrow(cfg, backupFullPath); err != nil {
+			ui.PrintWarning("Cloud auto-sync failed (local backup is safe): %v", err)
+		} else {
+			ui.PrintSuccess("Synced backup to cloud storage")
+		}
+	}
+
 	return nil
 }
 

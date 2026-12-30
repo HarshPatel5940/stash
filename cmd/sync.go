@@ -1,25 +1,35 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/harshpatel5940/stash/internal/cloud"
 	"github.com/harshpatel5940/stash/internal/config"
+	"github.com/harshpatel5940/stash/internal/crypto"
+	"github.com/harshpatel5940/stash/internal/keychain"
 	"github.com/harshpatel5940/stash/internal/metadata"
 	"github.com/harshpatel5940/stash/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 var (
-	syncBucket   string
-	syncRegion   string
-	syncEndpoint string
-	syncPrefix   string
-	syncVerbose  bool
+	syncBucket        string
+	syncRegion        string
+	syncEndpoint      string
+	syncPrefix        string
+	syncPreset        string
+	syncAccessKey     string
+	syncSecretKey     string
+	syncAutoSync      bool
+	syncKeepCount     int
+	syncMachinePrefix bool
+	syncVerbose       bool
 )
 
 var syncCmd = &cobra.Command{
@@ -27,13 +37,8 @@ var syncCmd = &cobra.Command{
 	Short: "Sync backups with cloud storage",
 	Long: `Synchronize backups with S3-compatible cloud storage.
 
-Supports AWS S3, Backblaze B2, MinIO, DigitalOcean Spaces, Cloudflare R2.
-
-Configure in ~/.stash.yaml:
-  cloud:
-    enabled: true
-    bucket: my-backups
-    region: us-east-1`,
+Supports AWS S3, Cloudflare R2, Backblaze B2, DigitalOcean Spaces, and MinIO.
+Credentials can be stored securely in the macOS Keychain via 'stash sync setup'.`,
 }
 
 var syncUpCmd = &cobra.Command{
@@ -60,17 +65,91 @@ var syncListCmd = &cobra.Command{
 	RunE:  runSyncList,
 }
 
+var syncTestCmd = &cobra.Command{
+	Use:   "test",
+	Short: "Test connectivity and bucket permissions for configured cloud storage",
+	RunE:  runSyncTest,
+}
+
+var syncSetupCmd = &cobra.Command{
+	Use:   "setup",
+	Short: "Configure S3-compatible cloud destination and store credentials in macOS Keychain",
+	RunE:  runSyncSetup,
+}
+
 func init() {
 	rootCmd.AddCommand(syncCmd)
 	syncCmd.AddCommand(syncUpCmd)
 	syncCmd.AddCommand(syncDownCmd)
 	syncCmd.AddCommand(syncListCmd)
+	syncCmd.AddCommand(syncTestCmd)
+	syncCmd.AddCommand(syncSetupCmd)
 
 	syncCmd.PersistentFlags().StringVar(&syncBucket, "bucket", "", "S3 bucket name")
-	syncCmd.PersistentFlags().StringVar(&syncRegion, "region", "", "AWS region")
+	syncCmd.PersistentFlags().StringVar(&syncRegion, "region", "", "AWS/S3 region")
 	syncCmd.PersistentFlags().StringVar(&syncEndpoint, "endpoint", "", "Custom S3 endpoint")
 	syncCmd.PersistentFlags().StringVar(&syncPrefix, "prefix", "", "Path prefix in bucket")
 	syncCmd.PersistentFlags().BoolVarP(&syncVerbose, "verbose", "v", false, "Show detailed output")
+
+	syncSetupCmd.Flags().StringVar(&syncPreset, "preset", "r2", "Provider preset: r2, b2, aws, spaces, custom")
+	syncSetupCmd.Flags().StringVar(&syncAccessKey, "access-key", "", "Access Key ID (stored in macOS Keychain)")
+	syncSetupCmd.Flags().StringVar(&syncSecretKey, "secret-key", "", "Secret Access Key (stored in macOS Keychain)")
+	syncSetupCmd.Flags().BoolVar(&syncAutoSync, "auto-sync", true, "Automatically upload after every backup")
+	syncSetupCmd.Flags().IntVar(&syncKeepCount, "keep", 10, "Number of remote backups to retain (0 = unlimited)")
+	syncSetupCmd.Flags().BoolVar(&syncMachinePrefix, "machine-prefix", true, "Prefix bucket paths with this Mac's hostname")
+}
+
+// buildCloudProvider constructs a cloud.Provider from config, Keychain credentials,
+// and optional CLI overrides.
+func buildCloudProvider(cfg *config.Config, overrides cloud.Config) (cloud.Provider, error) {
+	cloudCfg := cloud.Config{Provider: "s3"}
+	account := keychain.DefaultAccount
+	machinePrefix := false
+
+	if cfg != nil && cfg.Cloud != nil {
+		cloudCfg.Preset = cfg.Cloud.Preset
+		cloudCfg.Bucket = cfg.Cloud.Bucket
+		cloudCfg.Region = cfg.Cloud.Region
+		cloudCfg.Endpoint = cfg.Cloud.Endpoint
+		cloudCfg.Prefix = cfg.Cloud.Prefix
+		machinePrefix = cfg.Cloud.MachinePrefix
+		if cfg.Cloud.KeychainAccount != "" {
+			account = cfg.Cloud.KeychainAccount
+		}
+	}
+
+	if overrides.Preset != "" {
+		cloudCfg.Preset = overrides.Preset
+	}
+	if overrides.Bucket != "" {
+		cloudCfg.Bucket = overrides.Bucket
+	}
+	if overrides.Region != "" {
+		cloudCfg.Region = overrides.Region
+	}
+	if overrides.Endpoint != "" {
+		cloudCfg.Endpoint = overrides.Endpoint
+	}
+	if overrides.Prefix != "" {
+		cloudCfg.Prefix = overrides.Prefix
+	}
+	if cloudCfg.Region == "" && cloudCfg.Preset != "" {
+		cloudCfg.Region = cloud.LookupPreset(cloudCfg.Preset).DefaultRegion
+	}
+	if cloudCfg.Bucket == "" {
+		return nil, fmt.Errorf("bucket not configured (use 'stash sync setup' or --bucket)")
+	}
+	if cloudCfg.Region == "" {
+		return nil, fmt.Errorf("region not configured (use 'stash sync setup' or --region)")
+	}
+	cloudCfg.Prefix = cloud.BuildMachinePrefix(cloudCfg.Prefix, machinePrefix, "")
+
+	if creds, err := keychain.LoadCloudCredentials(nil, account); err == nil && creds != nil {
+		cloudCfg.AccessKeyID = creds.AccessKeyID
+		cloudCfg.SecretAccessKey = creds.SecretAccessKey
+	}
+
+	return cloud.NewProvider(cloudCfg)
 }
 
 func getCloudProvider() (cloud.Provider, *config.Config, error) {
@@ -80,41 +159,115 @@ func getCloudProvider() (cloud.Provider, *config.Config, error) {
 	}
 	cfg.ExpandPaths()
 
-	cloudCfg := cloud.Config{Provider: "s3"}
-
-	if cfg.Cloud != nil {
-		cloudCfg.Bucket = cfg.Cloud.Bucket
-		cloudCfg.Region = cfg.Cloud.Region
-		cloudCfg.Endpoint = cfg.Cloud.Endpoint
-		cloudCfg.Prefix = cfg.Cloud.Prefix
-	}
-
-	if syncBucket != "" {
-		cloudCfg.Bucket = syncBucket
-	}
-	if syncRegion != "" {
-		cloudCfg.Region = syncRegion
-	}
-	if syncEndpoint != "" {
-		cloudCfg.Endpoint = syncEndpoint
-	}
-	if syncPrefix != "" {
-		cloudCfg.Prefix = syncPrefix
-	}
-
-	if cloudCfg.Bucket == "" {
-		return nil, nil, fmt.Errorf("bucket not configured (use --bucket or ~/.stash.yaml)")
-	}
-	if cloudCfg.Region == "" {
-		return nil, nil, fmt.Errorf("region not configured (use --region or ~/.stash.yaml)")
-	}
-
-	provider, err := cloud.NewProvider(cloudCfg)
+	provider, err := buildCloudProvider(cfg, cloud.Config{
+		Bucket:   syncBucket,
+		Region:   syncRegion,
+		Endpoint: syncEndpoint,
+		Prefix:   syncPrefix,
+	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create cloud provider: %w", err)
+		return nil, nil, err
+	}
+	return provider, cfg, nil
+}
+
+// syncBackupAndEscrow uploads a backup file (and stash-key.age escrow if present)
+// and applies remote retention pruning when configured.
+func syncBackupAndEscrow(cfg *config.Config, backupPath string) error {
+	provider, err := buildCloudProvider(cfg, cloud.Config{})
+	if err != nil {
+		return err
+	}
+	if err := provider.Upload(backupPath, filepath.Base(backupPath)); err != nil {
+		return err
+	}
+	if cfg.Cloud != nil && cfg.Cloud.SyncEscrow {
+		escrowPath := filepath.Join(cfg.BackupDir, crypto.DefaultEscrowFilename)
+		if _, err := os.Stat(escrowPath); err == nil {
+			_ = provider.Upload(escrowPath, crypto.DefaultEscrowFilename)
+		}
+	}
+	if cfg.Cloud != nil && cfg.Cloud.KeepCount > 0 {
+		_, _ = provider.Prune(cfg.Cloud.KeepCount)
+	}
+	return nil
+}
+
+func runSyncSetup(cmd *cobra.Command, args []string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+	preset := cloud.LookupPreset(syncPreset)
+	bucket := strings.TrimSpace(syncBucket)
+	if bucket == "" {
+		return fmt.Errorf("--bucket is required (e.g. stash sync setup --preset r2 --bucket my-backups --endpoint ... --access-key ... --secret-key ...)")
+	}
+	region := strings.TrimSpace(syncRegion)
+	if region == "" {
+		region = preset.DefaultRegion
+	}
+	endpoint := strings.TrimSpace(syncEndpoint)
+	if preset.EndpointRequired && endpoint == "" {
+		return fmt.Errorf("--endpoint is required for %s (example: %s)", preset.Name, preset.EndpointPlaceholder)
 	}
 
-	return provider, cfg, nil
+	account := keychain.DefaultAccount
+	if syncAccessKey != "" || syncSecretKey != "" {
+		if err := keychain.SaveCloudCredentials(nil, account, keychain.CloudCredentials{
+			AccessKeyID:     strings.TrimSpace(syncAccessKey),
+			SecretAccessKey: strings.TrimSpace(syncSecretKey),
+		}); err != nil {
+			return fmt.Errorf("failed storing credentials in macOS Keychain: %w", err)
+		}
+		ui.PrintSuccess("Stored cloud credentials securely in macOS Keychain (never written to ~/.stash.yaml)")
+	}
+
+	cfg.Cloud = &config.CloudConfig{
+		Enabled:         true,
+		Provider:        "s3",
+		Preset:          preset.ID,
+		Bucket:          bucket,
+		Region:          region,
+		Endpoint:        endpoint,
+		Prefix:          strings.TrimSpace(syncPrefix),
+		AutoSync:        syncAutoSync,
+		KeepCount:       syncKeepCount,
+		SyncEscrow:      true,
+		MachinePrefix:   syncMachinePrefix,
+		KeychainAccount: account,
+	}
+
+	cfgPath, err := config.ConfigPath()
+	if err != nil {
+		return err
+	}
+	if err := cfg.Save(cfgPath); err != nil {
+		return fmt.Errorf("failed to save config: %w", err)
+	}
+
+	ui.PrintSuccess("Configured cloud destination: %s (bucket=%s, region=%s, auto-sync=%v)",
+		preset.Name, bucket, region, syncAutoSync)
+	ui.PrintDim("  Verify connection: stash sync test")
+	return nil
+}
+
+func runSyncTest(cmd *cobra.Command, args []string) error {
+	provider, _, err := getCloudProvider()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	spinner := ui.NewSpinner(fmt.Sprintf("Testing connection to %s", provider.GetName()))
+	spinner.Start()
+	if err := provider.TestConnection(ctx); err != nil {
+		spinner.Fail()
+		return err
+	}
+	spinner.Stop()
+	ui.PrintSuccess("Connected to %s successfully", provider.GetName())
+	return nil
 }
 
 func runSyncUp(cmd *cobra.Command, args []string) error {
@@ -126,7 +279,6 @@ func runSyncUp(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) > 0 {
-		// Upload specific file
 		backupFile := args[0]
 		if !filepath.IsAbs(backupFile) {
 			backupFile = filepath.Join(cfg.BackupDir, backupFile)
@@ -139,7 +291,6 @@ func runSyncUp(cmd *cobra.Command, args []string) error {
 		return uploadBackup(provider, backupFile)
 	}
 
-	// Upload all local backups
 	entries, err := os.ReadDir(cfg.BackupDir)
 	if err != nil {
 		return fmt.Errorf("failed to read backup dir: %w", err)
@@ -181,6 +332,22 @@ func runSyncUp(cmd *cobra.Command, args []string) error {
 			ui.PrintError("Failed: %s - %v", name, err)
 		} else {
 			uploaded++
+		}
+	}
+
+	// Also sync passphrase escrow if present
+	if cfg.Cloud == nil || cfg.Cloud.SyncEscrow {
+		escrowPath := filepath.Join(cfg.BackupDir, crypto.DefaultEscrowFilename)
+		if _, err := os.Stat(escrowPath); err == nil {
+			if err := provider.Upload(escrowPath, crypto.DefaultEscrowFilename); err == nil {
+				ui.PrintDim("  Synced passphrase escrow (%s)", crypto.DefaultEscrowFilename)
+			}
+		}
+	}
+
+	if cfg.Cloud != nil && cfg.Cloud.KeepCount > 0 {
+		if pruned, err := provider.Prune(cfg.Cloud.KeepCount); err == nil && len(pruned) > 0 {
+			ui.PrintDim("  Pruned %d old remote backup(s)", len(pruned))
 		}
 	}
 
@@ -265,7 +432,6 @@ func runSyncList(cmd *cobra.Command, args []string) error {
 		return entries[i].LastModified.After(entries[j].LastModified)
 	})
 
-	// Build table
 	headers := []string{"NAME", "SIZE", "DATE"}
 	var rows [][]string
 	for _, entry := range entries {
